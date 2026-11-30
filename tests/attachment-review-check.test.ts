@@ -498,6 +498,43 @@ test('report.pdf, keynote.txt, id_rsa.pub and minutes-notes.md pass the name rul
     assert.deepEqual(files.map((f) => f.name), ['report.pdf', 'keynote.txt', 'id_rsa.pub', 'minutes-notes.md']);
 });
 
+// --- Review round 3, code 2: a call-ending error names earlier blobs -------
+
+test('a call ended by a later file names an earlier pending key and is not retryable', async () => {
+    const puts: Record<string, () => Promise<never>> = {
+        'a.txt': async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+        'b.txt': async () => { throw withCode('ECONNREFUSED'); },
+    };
+    const src = source();
+    const storing = Object.assign(src, {
+        uploadBlob: (file: { key: string; name: string; data: Buffer; type: string }) => {
+            src.keys.push(file.key);
+            return storeBlob({ put: puts[file.name], remove: async () => {} }, file.key, file.data, file.type, 1000);
+        },
+    });
+    await assert.rejects(attachPrepared(storing, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt']))), (e: any) => {
+        const payload = errorPayload(e);
+        assert.equal(payload.code, 'connection');
+        assert.ok(payload.error.includes(src.keys[0]), payload.error);
+        assert.ok(!payload.error.includes(src.keys[1]), payload.error);
+        assert.equal(payload.retryable, false);
+        return true;
+    });
+});
+
+test('a call ended by a later file after an earlier cleanup failed is not retryable', async () => {
+    const src = Object.assign(source({ uploadErrors: { 'b.txt': storageUnreachable(new Error('ECONNREFUSED')) as Error } }), {
+        async addIssueAttachment() { throw new Error('record refused'); },
+        async removeBlob() { throw new Error('remove failed'); },
+    });
+    await assert.rejects(attachPrepared(src, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt']))), (e: any) => {
+        const payload = errorPayload(e);
+        assert.match(payload.error, new RegExp(`stored file ${src.keys[0]} of a\\.txt could not be removed`));
+        assert.equal(payload.retryable, false);
+        return true;
+    });
+});
+
 // --- Review round 3, code 1: the real SDK `put` keeps the HTTP status ------
 
 async function uploadServer(status: number): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {

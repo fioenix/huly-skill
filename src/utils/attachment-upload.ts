@@ -656,8 +656,13 @@ function callFailure(
     // The thrown error is all the caller gets, so every blob left behind, by this
     // file or an earlier one, must be named in it.
     if (entry.cleanupError) parts.push(`its stored file ${entry.blobId} could not be removed: ${entry.cleanupError}`);
-    for (const earlier of done.filter((d) => d.cleanupError)) {
+    const leftEarlier = done.filter((d) => d.cleanupError);
+    for (const earlier of leftEarlier) {
         parts.push(`the stored file ${earlier.blobId} of ${earlier.name} could not be removed: ${earlier.cleanupError}`);
+    }
+    const pendingEarlier = done.filter((d) => d.pendingKey);
+    for (const earlier of pendingEarlier) {
+        parts.push(`if ${earlier.name} was stored before it failed, it is under ${earlier.pendingKey}`);
     }
     const mayHaveStored = pendingKey !== null && code === 'connection';
     if (mayHaveStored) parts.push(`if it was stored before the failure, it is under ${pendingKey}`);
@@ -666,7 +671,9 @@ function callFailure(
         parts.push(`already attached: ${attached.map((d) => `${d.name} (${d.attachmentId})`).join(', ')}; send only the other files again`);
     }
     // Repeating the same call would attach those files twice, or store this one
-    // twice: a timed-out upload keeps running and may still land under the key.
-    const retryable = attached.length > 0 || keptBlob || mayHaveStored ? { retryable: false } : {};
+    // or an earlier one twice: a timed-out upload keeps running and may still
+    // land under the key, and a blob that could not be removed is still there.
+    const leftBehind = keptBlob || mayHaveStored || entry.cleanupError || leftEarlier.length > 0 || pendingEarlier.length > 0;
+    const retryable = attached.length > 0 || leftBehind ? { retryable: false } : {};
     return Object.assign(hulyError(code, parts.join('; ')), { cause: e }, retryable);
 }
