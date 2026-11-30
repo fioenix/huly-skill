@@ -2,10 +2,15 @@ import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
+import apiClient from '@hcengineering/api-client';
 
-import { attachPrepared, formatAttachText, prepareUploads, readCapped, removeStoredBlob, samePath, storageUnreachable, storeBlob } from '../src/utils/attachment-upload.js';
+import { attachPrepared, formatAttachText, keepUploadStatus, prepareUploads, readCapped, removeStoredBlob, samePath, storageUnreachable, storeBlob, uploadFile } from '../src/utils/attachment-upload.js';
 import { errorPayload, hulyError } from '../src/utils/errors.js';
+
+const { createStorageClient } = apiClient as any;
 
 // Found by the independent check of the review-1 fixes (fix-check A1.1, A1.2,
 // A1.4, A1.5, A1.6).
@@ -491,4 +496,80 @@ test('the text output names a stored file that could not be removed', async () =
 test('report.pdf, keynote.txt, id_rsa.pub and minutes-notes.md pass the name rules', async () => {
     const files = await prepareUploads(filesIn(['report.pdf', 'keynote.txt', 'id_rsa.pub', 'minutes-notes.md']));
     assert.deepEqual(files.map((f) => f.name), ['report.pdf', 'keynote.txt', 'id_rsa.pub', 'minutes-notes.md']);
+});
+
+// --- Review round 3, code 1: the real SDK `put` keeps the HTTP status ------
+
+async function uploadServer(status: number): Promise<{ url: string; requests: () => number; close: () => Promise<void> }> {
+    let requests = 0;
+    const server = createHttpServer((req, res) => {
+        requests++;
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(status, { 'content-type': 'text/plain' });
+            res.end(status === 415 ? 'File type not supported' : 'Unauthorized');
+        });
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    return {
+        url: `http://127.0.0.1:${port}/upload`,
+        requests: () => requests,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+    };
+}
+
+/** A source whose uploads go through the pinned SDK's storage client to `uploadUrl`. */
+function sdkStoring(uploadUrl: string) {
+    const src = source();
+    const storage = keepUploadStatus(createStorageClient(uploadUrl, uploadUrl, 'synthetic-token', 'ws-1'));
+    return Object.assign(src, {
+        uploadBlob: (file: { key: string; name: string; data: Buffer; type: string }) => {
+            src.keys.push(file.key);
+            return uploadFile(storage, file);
+        },
+    });
+}
+
+for (const status of [401, 403]) {
+    test(`an upload refused with HTTP ${status} ends the call as auth`, async () => {
+        const server = await uploadServer(status);
+        try {
+            const src = sdkStoring(server.url);
+            await assert.rejects(attachPrepared(src, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt']))), (e: any) => {
+                assert.equal(errorPayload(e).code, 'auth');
+                return true;
+            });
+            assert.equal(server.requests(), 1, 'the second file is not sent');
+        } finally {
+            await server.close();
+        }
+    });
+}
+
+test('an upload refused with HTTP 415 stays a failure of that file', async () => {
+    const server = await uploadServer(415);
+    try {
+        const src = sdkStoring(server.url);
+        const result = await attachPrepared(src, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt'])));
+        assert.equal(result.failed, 2);
+        assert.match(result.files[0].uploadError!, /File type not supported/);
+        assert.equal(server.requests(), 2);
+    } finally {
+        await server.close();
+    }
+});
+
+test('an upload to a refused connection leaves the call retryable, with no key', async () => {
+    const server = await uploadServer(200);
+    const url = server.url;
+    await server.close();
+    const src = sdkStoring(url);
+    await assert.rejects(attachPrepared(src, 'DELTA-42', await prepareUploads(filesIn(['a.txt']))), (e: any) => {
+        const payload = errorPayload(e);
+        assert.equal(payload.code, 'connection');
+        assert.equal(payload.retryable, true);
+        assert.ok(!payload.error.includes(src.keys[0]), payload.error);
+        return true;
+    });
 });

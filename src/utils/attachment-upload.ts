@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -83,11 +84,17 @@ function callErrorClass(e: unknown): CallErrorCode | null {
     return NETWORK_CODES.has(nodeErrorCode(e)) ? 'connection' : null;
 }
 
-/** A Node network error's code, on the error itself or, as fetch puts it, on its cause. */
+/**
+ * A Node network error's code, on the error itself or down its causes: fetch
+ * puts it on its own error's cause, which `keepUploadStatus` puts on the SDK's.
+ */
 function nodeErrorCode(e: unknown): string {
-    const own = (e as { code?: unknown })?.code;
-    const cause = (e as { cause?: { code?: unknown } })?.cause?.code;
-    return typeof own === 'string' && NETWORK_CODES.has(own) ? own : typeof cause === 'string' ? cause : '';
+    let at = e as { code?: unknown; cause?: unknown } | null;
+    for (let depth = 0; at && typeof at === 'object' && depth < 4; depth++) {
+        if (typeof at.code === 'string' && NETWORK_CODES.has(at.code)) return at.code;
+        at = at.cause as typeof at;
+    }
+    return '';
 }
 
 /** Only an explicit code ends the call; a message that merely mentions "forbidden" does not. */
@@ -99,6 +106,68 @@ function callErrorCode(e: unknown): CallErrorCode | null {
 export interface BlobStorage {
     put(objectName: string, data: Buffer, contentType: string, size?: number): Promise<{ _id?: unknown } | undefined>;
     remove(objectName: string): Promise<void>;
+}
+
+/**
+ * The pinned SDK's `put` throws a `StorageError` holding only the response
+ * body, or a `NetworkError` holding only the text of the fetch failure, so the
+ * HTTP status and the connect code that decide whether the call can go on are
+ * lost. This wraps `put` so the request it makes through the global `fetch` is
+ * observed, and its status or cause is put back on the error it throws. Only
+ * requests made inside `put` are observed (scoped by AsyncLocalStorage), and
+ * the global `fetch` is replaced only while a `put` runs.
+ */
+export function keepUploadStatus<T extends BlobStorage>(storage: T): T {
+    const put = storage.put.bind(storage);
+    storage.put = async (...args: Parameters<BlobStorage['put']>) => {
+        const seen: PutRequest = {};
+        const release = observeFetch();
+        try {
+            return await putScope.run(seen, () => put(...args));
+        } catch (e) {
+            if (e && typeof e === 'object') {
+                const error = e as { status?: unknown; cause?: unknown };
+                if (seen.status !== undefined && error.status === undefined) error.status = seen.status;
+                if (seen.cause !== undefined && error.cause === undefined) error.cause = seen.cause;
+            }
+            throw e;
+        } finally {
+            release();
+        }
+    };
+    return storage;
+}
+
+type PutRequest = { status?: number; cause?: unknown };
+const putScope = new AsyncLocalStorage<PutRequest>();
+let observers = 0;
+let unobserved: typeof fetch | undefined;
+let observing: typeof fetch | undefined;
+
+function observeFetch(): () => void {
+    if (observers++ === 0) {
+        const base = globalThis.fetch;
+        unobserved = base;
+        observing = async (input, init) => {
+            const seen = putScope.getStore();
+            if (!seen) return await base(input, init);
+            try {
+                const response = await base(input, init);
+                if (!response.ok) seen.status = response.status;
+                return response;
+            } catch (e) {
+                seen.cause = e;
+                throw e;
+            }
+        };
+        globalThis.fetch = observing;
+    }
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        if (--observers === 0 && globalThis.fetch === observing) globalThis.fetch = unobserved!;
+    };
 }
 
 /** Store one blob under `key`, which the caller generates so it can clean up after any failure. */

@@ -30,7 +30,7 @@ import { getApiKey, getHost, getWorkspaceId } from './utils/auth.js';
 import { issueUrl, storageUrls } from './utils/links.js';
 import { hulyError } from './utils/errors.js';
 import { ATTACHMENT_QUERY, isSafeBlobId, memoizeSuccess, withTimeout } from './utils/task-detail.js';
-import { recordAttachment, removeStoredBlob, storageUnreachable, uploadFile } from './utils/attachment-upload.js';
+import { keepUploadStatus, recordAttachment, removeStoredBlob, storageUnreachable, uploadFile } from './utils/attachment-upload.js';
 import {
     tracker, contact, document as hulyDocument, tags, hr,
     activity, chunter, task, attachment,
@@ -1078,7 +1078,7 @@ export class HulyClient {
     private readonly storage = memoizeSuccess<any>(async () => {
         const { config, ws } = await this.workspace();
         const { filesUrl, uploadUrl } = storageUrls(getHost(), config, ws.workspaceId);
-        return createStorageClient(filesUrl, uploadUrl, ws.token, ws.workspaceId);
+        return keepUploadStatus(createStorageClient(filesUrl, uploadUrl, ws.token, ws.workspaceId));
     });
 
     // -----------------------------------------------------------------------
