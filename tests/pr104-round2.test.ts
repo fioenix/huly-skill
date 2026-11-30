@@ -77,7 +77,9 @@ test('TC-2.2 AGENTS.md, the create tool and CHANGELOG describe url, the Link lin
     const at = tools.indexOf("'huly_create_task'");
     assert.match(tools.slice(at, at + 600), /`url`/, 'huly_create_task description mentions url');
     const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
-    const start = changelog.indexOf('## Unreleased');
+    // The newest section: `## Unreleased` until a release renames it to its version.
+    const start = changelog.search(/^## (Unreleased|\d+\.\d+\.\d+)$/m);
+    assert.ok(start >= 0, 'CHANGELOG has a release section');
     const unreleased = changelog.slice(start, changelog.indexOf('\n## ', start + 5));
     assert.match(unreleased, /Link/);
     assert.match(unreleased, /task-detail-hardening/);
