@@ -657,7 +657,8 @@ const ZIP_ENTRY = 0x02014b50;
 const KEYNOTE_ENTRIES = new Set(['Index/Document.iwa', 'index.apxl', 'Index.zip']);
 
 /**
- * Whether `data` is a zip whose central directory names a Keynote entry. The
+ * Whether `data` is a zip whose central directory names a Keynote entry that
+ * is a file with its local record in place (`isFileRecord`). The
  * end record is looked for only where a zip may put it (the last 22 bytes plus
  * the longest comment), and the walk stops at the first entry that does not
  * fit in `data`, so a crafted header cannot send it past what was read.
@@ -672,10 +673,31 @@ function isKeynotePackage(data: Buffer): boolean {
         if (at + 46 > data.byteLength || data.readUInt32LE(at) !== ZIP_ENTRY) return false;
         const nameEnd = at + 46 + data.readUInt16LE(at + 28);
         if (nameEnd > data.byteLength) return false;
-        if (KEYNOTE_ENTRIES.has(data.toString('latin1', at + 46, nameEnd))) return true;
+        const name = data.toString('latin1', at + 46, nameEnd);
+        if (KEYNOTE_ENTRIES.has(name) && isFileRecord(data, at, name)) return true;
         at = nameEnd + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
     }
     return false;
+}
+
+const ZIP_LOCAL = 0x04034b50;
+const DOS_DIRECTORY = 0x10;
+const UNIX_TYPE = 0o170000;
+const UNIX_DIRECTORY = 0o040000;
+
+/**
+ * Whether the central record at `at` describes a file whose local record is
+ * where it says: the local header signature at the recorded offset, before the
+ * central record, naming the same entry, and no directory attribute (MS-DOS or
+ * Unix) on the entry.
+ */
+function isFileRecord(data: Buffer, at: number, name: string): boolean {
+    const attributes = data.readUInt32LE(at + 38);
+    if (attributes & DOS_DIRECTORY || ((attributes >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY) return false;
+    const local = data.readUInt32LE(at + 42);
+    if (local + 30 > at || data.readUInt32LE(local) !== ZIP_LOCAL) return false;
+    const localNameEnd = local + 30 + data.readUInt16LE(local + 26);
+    return localNameEnd <= at && data.toString('latin1', local + 30, localNameEnd) === name;
 }
 
 /** The first rule a name or segment breaks; a rule judged by content only when no other one applies. */

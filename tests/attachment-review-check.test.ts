@@ -650,6 +650,36 @@ for (const [name, content] of [
     });
 }
 
+// --- Review round 4, S2: the Keynote entry must be a real file record -----
+
+/** A one-entry Keynote zip with its central record patched by `patch` (offsets from that record). */
+function patchedDeck(patch: (zip: Buffer, central: number) => void): Buffer {
+    const zip = zipWith(['Index/Document.iwa']);
+    const central = 30 + 'Index/Document.iwa'.length;
+    assert.equal(zip.readUInt32LE(central), 0x02014b50);
+    patch(zip, central);
+    return zip;
+}
+
+for (const [label, deck] of [
+    ['its local header offset past the data', patchedDeck((z, c) => z.writeUInt32LE(0xfffffff0, c + 42))],
+    ['its local header offset at the central directory', patchedDeck((z, c) => z.writeUInt32LE(c, c + 42))],
+    ['no local header signature at its offset', patchedDeck((z) => z.writeUInt32LE(0x12345678, 0))],
+    ['a local header naming another entry', patchedDeck((z) => z.write('Index/Documenx.iwa', 30, 'latin1'))],
+    ['the entry marked as an MS-DOS directory', patchedDeck((z, c) => z.writeUInt32LE(0x10, c + 38))],
+    ['the entry marked as a Unix directory', patchedDeck((z, c) => z.writeUInt32LE((0o040755 << 16) >>> 0, c + 38))],
+] as const) {
+    test(`a .key zip whose Keynote entry has ${label} is refused`, async () => {
+        const path = fileIn('deck.key', deck);
+        await assert.rejects(prepareUploads([path]), (e: any) => /looks like a key, certificate or credential/.test(e.message));
+    });
+}
+
+test('a .key zip whose Keynote entry has an intact local record and file attributes passes', async () => {
+    const deck = patchedDeck((z, c) => z.writeUInt32LE((0o100644 << 16) >>> 0, c + 38));
+    assert.deepEqual((await prepareUploads([fileIn('deck.key', deck)])).map((f) => f.name), ['deck.key']);
+});
+
 test('JSON that only mentions those words, or text that is not JSON, passes', async () => {
     const files = filesIn(['config.json', 'guide.md']);
     writeFileSync(files[0], '{"field": "private_key", "client_secret_rotation_days": 30, "privateKey": false}');
