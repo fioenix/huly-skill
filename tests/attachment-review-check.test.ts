@@ -613,3 +613,46 @@ test('a call ended by a later file after an earlier cleanup failed is not retrya
 
 // The HTTP upload itself (status, redirect, deadline, response shape) is
 // covered through the adapter in attachment-upload-http.test.ts.
+
+// --- Review round 4, S1: camelCase on both sides, more backups, JSON keys ---
+
+for (const name of ['googleClientSecret.json', 'clientSecretBackup.json', 'SecretKey.txt', 'dbCredentialsProd.yaml']) {
+    test(`a camelCase compound with secret or credential (${name}) is refused`, () => refusedAsSecret(name));
+}
+
+test('camelCase words that only contain secret or credential still pass', async () => {
+    const names = ['secretaryNotes.md', 'mySecretary.txt', 'nonsecretList.md', 'credentialingPlan.md'];
+    assert.deepEqual((await prepareUploads(filesIn(names))).map((f) => f.name), names);
+});
+
+for (const name of [
+    'service-account.json.backup', 'service-account.json.bk', 'service-account.json.copy', 'service-account.json.save',
+    'service-account.json.prev', 'service-account.json copy', 'service-account.json (1)', 'service-account.json copy 2',
+    'deploy.pem.backup', 'cert.p12.save', 'prod.tfvars.prev', 'prod.env.copy', 'kubeconfig (2)', 'server.key.bk',
+]) {
+    test(`a backup or duplicate of a key file (${name}) is refused`, () => refusedAsSecret(name));
+}
+
+for (const [name, content] of [
+    ['gcp-export.json', '{"type": "service_account", "project_id": "synthetic", "private_key": "synthetic"}'],
+    ['oauth-client.json', '{"installed": {"client_id": "synthetic", "client_secret": "synthetic"}}'],
+    ['notes.txt', '﻿  [{"web": {"client_secret" : "synthetic"}}]'],
+    ['download (1).json', '{\n  "private_key":\n "synthetic"\n}'],
+] as const) {
+    test(`a JSON document with a private_key or client_secret field (${name}) is refused whatever its name`, async () => {
+        const path = fileIn(name, content);
+        await assert.rejects(prepareUploads([path]), (e: any) => {
+            assert.equal(e.code, 'invalid_input');
+            assert.match(e.message, /holds a credential/);
+            assert.ok(!e.message.includes('synthetic'), e.message);
+            return true;
+        });
+    });
+}
+
+test('JSON that only mentions those words, or text that is not JSON, passes', async () => {
+    const files = filesIn(['config.json', 'guide.md']);
+    writeFileSync(files[0], '{"field": "private_key", "client_secret_rotation_days": 30, "privateKey": false}');
+    writeFileSync(files[1], '# Setup\n\nPut "client_secret": "..." in the file.\n');
+    assert.deepEqual((await prepareUploads(files)).map((f) => f.name), ['config.json', 'guide.md']);
+});

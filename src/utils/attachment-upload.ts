@@ -575,6 +575,9 @@ async function readAllowed(input: string, roots: string[], caps: UploadLimits, u
         if (PRIVATE_KEY_HEADER.test(data.subarray(0, 4096).toString('latin1'))) {
             throw hulyError('invalid_input', `${input} holds a private key and is never uploaded`);
         }
+        if (isCredentialJson(data)) {
+            throw hulyError('invalid_input', `${input} holds a credential (a "private_key" or "client_secret" field) and is never uploaded`);
+        }
         if (secret && !isKeynotePackage(data)) throw secretFile(input, secret.label);
         const name = basename(path);
         return { path, name, type: mimeTypeFor(name), size: data.byteLength, lastModified: Math.round(stat.mtimeMs), data };
@@ -586,13 +589,16 @@ async function readAllowed(input: string, roots: string[], caps: UploadLimits, u
 /**
  * Base names refused as likely secrets, case-insensitively, even when not
  * hidden: an agent's working directory is often a repository holding them.
- * A key file's backup (`.bak`, `.orig`, `.old`, `~`) counts as the key.
+ * A key file's backup or copy counts as the key: a `.bak`, `.backup`, `.bk`,
+ * `.orig`, `.old`, `.copy`, `.save`, `.prev` or `~` suffix, or a trailing
+ * ` copy`, ` copy 2` or ` (1)` duplicate marker.
  * `*.key` is judged by content instead (`byContent`): an Apple Keynote file,
- * a zip whose directory names a Keynote entry, passes; `*.pem` never does.
- * Kept short and listed in the docs; a name
- * can still hide a secret, so a private-key header is refused whatever the name.
+ * a zip holding a Keynote document entry, passes; `*.pem` never does.
+ * Kept short and listed in the docs; a name can still hide a secret, so a
+ * private-key header, or a JSON document with a `private_key` or
+ * `client_secret` field, is refused whatever the name.
  */
-const BACKUP = String.raw`(\.bak|\.orig|\.old|~)?$`;
+const BACKUP = String.raw`(\.(bak|backup|bk|orig|old|copy|save|prev)|~| copy( \d+)?| \(\d+\))?$`;
 const SECRET_NAMES: { label: string; pattern: RegExp; byContent?: boolean }[] = [
     { label: '*.p12, *.pfx, *.ppk, *.jks, *.keystore, *.kdbx', pattern: new RegExp(String.raw`\.(p12|pfx|ppk|jks|keystore|kdbx)${BACKUP}`, 'i') },
     { label: 'AuthKey_*.p8', pattern: new RegExp(String.raw`^authkey_.*\.p8${BACKUP}`, 'i') },
@@ -611,7 +617,8 @@ const SECRET_NAMES: { label: string; pattern: RegExp; byContent?: boolean }[] = 
  * `client_secret.json`, `my secret.txt`, not `secretary-notes.md` or
  * `nonsecret-notes.md`. Anything but a letter breaks a word (`_`, `-`, `.`,
  * a space, a digit; path separators split segments), and so does a lower-case
- * letter before an upper-case one (`clientSecret.json`).
+ * letter before an upper-case one, on either side (`clientSecret.json`,
+ * `clientSecretBackup.json`).
  */
 const SECRET_WORDS = {
     label: 'secret, credential',
@@ -619,14 +626,30 @@ const SECRET_WORDS = {
         for (const match of segment.matchAll(/secrets?|credentials?/gi)) {
             const before = segment[match.index - 1] ?? '';
             const after = segment[match.index + match[0].length] ?? '';
-            const camel = /[a-z]/.test(before) && /[A-Z]/.test(match[0][0]);
-            if ((!/[a-z]/i.test(before) || camel) && !/[a-z]/i.test(after)) return true;
+            const camelBefore = /[a-z]/.test(before) && /[A-Z]/.test(match[0][0]);
+            const camelAfter = /[a-z]/.test(match[0][match[0].length - 1]) && /[A-Z]/.test(after);
+            if ((!/[a-z]/i.test(before) || camelBefore) && (!/[a-z]/i.test(after) || camelAfter)) return true;
         }
         return false;
     },
 };
 
 const PRIVATE_KEY_HEADER = /^\s*-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/;
+
+// How much of a JSON document is searched for a credential field.
+const JSON_SCAN_BYTES = 1024 * 1024;
+const CREDENTIAL_FIELD = /"(private_key|client_secret)"\s*:/;
+
+/**
+ * Whether `data` is a JSON document (it opens with `{` or `[`, after an
+ * optional BOM and whitespace) with a `"private_key"` or `"client_secret"`
+ * field in its first MiB: a Google service-account key or OAuth client
+ * export, whatever the file is called.
+ */
+function isCredentialJson(data: Buffer): boolean {
+    const head = data.subarray(0, JSON_SCAN_BYTES).toString('utf8');
+    return /^﻿?\s*[[{]/.test(head) && CREDENTIAL_FIELD.test(head);
+}
 const ZIP_HEADER = Buffer.from('PK\x03\x04', 'latin1');
 const ZIP_END = Buffer.from('PK\x05\x06', 'latin1');
 const ZIP_ENTRY = 0x02014b50;
