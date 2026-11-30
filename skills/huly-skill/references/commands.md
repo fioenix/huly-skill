@@ -145,8 +145,8 @@ names, the error is `retryable: false`. When it names a pending key or a
 stored file, reconcile those first (check whether each was stored, then
 attach or remove it), as the message says, before resending anything;
 otherwise resend only the files not attached. An upload that never started
-(storage could not be opened, or every connect attempt was refused or its
-host not resolved, both addresses of a dual-stack host included) names no key
+(storage could not be opened, or the connection was refused on every address,
+both of a dual-stack host included, or its host not resolved) names no key
 and stays retryable unless an earlier file left a blob. The upload request is
 the project's own (same body, URL and token as the SDK's `put`, through the
 process's `fetch`, so a configured proxy applies): it does not follow
