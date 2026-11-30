@@ -3,12 +3,14 @@ import { registerHulyTools, type HulyToolOptions } from './tools.js';
 import { VERSION } from '../version.js';
 
 const INSTRUCTIONS = [
-    'Tools manage tasks, projects, labels, documents, and milestones in a Huly',
-    'workspace. Every tool returns a JSON envelope: { "status": "ok", ... } on',
-    'success or { "status": "error", "error": "..." } on failure.',
+    'Tools manage tasks, projects, teams, labels, comments, documents, and',
+    'milestones in a Huly workspace. Every tool returns a JSON envelope:',
+    '{ "status": "ok", ... } on success or { "status": "error", "error": "...",',
+    '"code": "...", "retryable": bool } on failure; repeat a call only when',
+    'retryable is true.',
     'Identifiers like DELTA-123 are task identifiers; projects, assignees, and',
-    'statuses can be referenced by name or id. huly_delete_task is irreversible',
-    'and requires confirm=true.',
+    'statuses can be referenced by name or id. huly_delete_task and',
+    'huly_delete_comment are irreversible and require confirm=true.',
 ].join(' ');
 
 /**
