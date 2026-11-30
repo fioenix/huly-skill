@@ -77,13 +77,26 @@ test('TC-2.2 AGENTS.md, the create tool and CHANGELOG describe url, the Link lin
     const at = tools.indexOf("'huly_create_task'");
     assert.match(tools.slice(at, at + 600), /`url`/, 'huly_create_task description mentions url');
     const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
-    // The newest section: `## Unreleased` until a release renames it to its version.
-    const start = changelog.search(/^## (Unreleased|\d+\.\d+\.\d+)$/m);
-    assert.ok(start >= 0, 'CHANGELOG has a release section');
-    const unreleased = changelog.slice(start, changelog.indexOf('\n## ', start + 5));
-    assert.match(unreleased, /Link/);
-    assert.match(unreleased, /task-detail-hardening/);
-    assert.match(unreleased, /must start with a letter or digit/);
+    const section = changelogSection(changelog, '1.11.0');
+    assert.match(section, /Link/);
+    assert.match(section, /task-detail-hardening/);
+    assert.match(section, /must start with a letter or digit/);
+});
+
+// The section of the release that carries these entries, so a newer
+// `## Unreleased` (or later version) above it does not move the slice.
+function changelogSection(changelog: string, version: string): string {
+    const start = changelog.search(new RegExp(`^## ${version.replace(/\./g, '\\.')}$`, 'm'));
+    assert.ok(start >= 0, `CHANGELOG has a ${version} section`);
+    const end = changelog.indexOf('\n## ', start + 3);
+    return changelog.slice(start, end < 0 ? undefined : end);
+}
+
+test('TC-2.2a the CHANGELOG slice stays on 1.11.0 when a newer section sits above it', () => {
+    const synthetic = '# Changelog\n\n## Unreleased\n\n- next thing\n\n## 1.11.0\n\n- the Link line\n\n## 1.10.4\n\n- older\n';
+    const section = changelogSection(synthetic, '1.11.0');
+    assert.match(section, /the Link line/);
+    assert.doesNotMatch(section, /next thing|older/);
 });
 
 // --- AC-3 (P3, P4, P5): edge cases in task-detail ------------------------------
