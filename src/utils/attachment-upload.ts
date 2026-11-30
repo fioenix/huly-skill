@@ -486,7 +486,7 @@ async function readAllowed(input: string, roots: string[], caps: UploadLimits, u
         if (PRIVATE_KEY_HEADER.test(data.subarray(0, 4096).toString('latin1'))) {
             throw hulyError('invalid_input', `${input} holds a private key and is never uploaded`);
         }
-        if (secret && !data.subarray(0, 4).equals(ZIP_HEADER)) throw secretFile(input, secret.label);
+        if (secret && !isKeynotePackage(data)) throw secretFile(input, secret.label);
         const name = basename(path);
         return { path, name, type: mimeTypeFor(name), size: data.byteLength, lastModified: Math.round(stat.mtimeMs), data };
     } finally {
@@ -498,8 +498,9 @@ async function readAllowed(input: string, roots: string[], caps: UploadLimits, u
  * Base names refused as likely secrets, case-insensitively, even when not
  * hidden: an agent's working directory is often a repository holding them.
  * A key file's backup (`.bak`, `.orig`, `.old`, `~`) counts as the key.
- * `*.key` and `*.pem` are judged by content instead (`byContent`): an Apple
- * Keynote file is a zip and passes. Kept short and listed in the docs; a name
+ * `*.key` is judged by content instead (`byContent`): an Apple Keynote file,
+ * a zip whose directory names a Keynote entry, passes; `*.pem` never does.
+ * Kept short and listed in the docs; a name
  * can still hide a secret, so a private-key header is refused whatever the name.
  */
 const BACKUP = String.raw`(\.bak|\.orig|\.old|~)?$`;
@@ -512,7 +513,8 @@ const SECRET_NAMES: { label: string; pattern: RegExp; byContent?: boolean }[] = 
     { label: '*.env, env.*', pattern: new RegExp(String.raw`\.env${BACKUP}|^env\.(?!(example|sample|template|dist|md|txt|ts|js|mjs|cjs|py|rb|go|rs)$)[a-z0-9_-]+${BACKUP}`, 'i') },
     { label: 'kubeconfig', pattern: new RegExp(String.raw`^kubeconfig(\.ya?ml)?${BACKUP}`, 'i') },
     { label: 'service-account *.json', pattern: new RegExp(String.raw`service[-_]?account.*\.json${BACKUP}`, 'i') },
-    { label: '*.key, *.pem', pattern: new RegExp(String.raw`\.(key|pem)${BACKUP}`, 'i'), byContent: true },
+    { label: '*.pem', pattern: new RegExp(String.raw`\.pem${BACKUP}`, 'i') },
+    { label: '*.key', pattern: new RegExp(String.raw`\.key${BACKUP}`, 'i'), byContent: true },
 ];
 
 /**
@@ -537,6 +539,32 @@ const SECRET_WORDS = {
 
 const PRIVATE_KEY_HEADER = /^\s*-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/;
 const ZIP_HEADER = Buffer.from('PK\x03\x04', 'latin1');
+const ZIP_END = Buffer.from('PK\x05\x06', 'latin1');
+const ZIP_ENTRY = 0x02014b50;
+// What a Keynote package holds: `Index/Document.iwa` since Keynote 6, `index.apxl` or `Index.zip` before.
+const KEYNOTE_ENTRIES = new Set(['Index/Document.iwa', 'index.apxl', 'Index.zip']);
+
+/**
+ * Whether `data` is a zip whose central directory names a Keynote entry. The
+ * end record is looked for only where a zip may put it (the last 22 bytes plus
+ * the longest comment), and the walk stops at the first entry that does not
+ * fit in `data`, so a crafted header cannot send it past what was read.
+ */
+function isKeynotePackage(data: Buffer): boolean {
+    if (data.byteLength < 22 || !data.subarray(0, 4).equals(ZIP_HEADER)) return false;
+    const end = data.lastIndexOf(ZIP_END, data.byteLength - 22);
+    if (end < 0 || end < data.byteLength - 22 - 0xffff) return false;
+    const count = data.readUInt16LE(end + 10);
+    let at = data.readUInt32LE(end + 16);
+    for (let i = 0; i < count; i++) {
+        if (at + 46 > data.byteLength || data.readUInt32LE(at) !== ZIP_ENTRY) return false;
+        const nameEnd = at + 46 + data.readUInt16LE(at + 28);
+        if (nameEnd > data.byteLength) return false;
+        if (KEYNOTE_ENTRIES.has(data.toString('latin1', at + 46, nameEnd))) return true;
+        at = nameEnd + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+    }
+    return false;
+}
 
 /** The first rule a name or segment breaks; a rule judged by content only when no other one applies. */
 function secretName(names: string[], segments: string[]): { label: string; byContent: boolean } | null {

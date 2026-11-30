@@ -412,19 +412,57 @@ test('a file whose content is a private key is refused whatever its name', async
     }
 });
 
-test('a .key file with a zip header (Apple Keynote) passes; one without it is refused', async () => {
-    const deck = fileIn('deck.key', ZIP);
-    assert.deepEqual((await prepareUploads([deck])).map((f) => f.name), ['deck.key']);
+/** A minimal zip archive of empty entries with these names: local headers, central directory, end record. */
+function zipWith(names: string[]): Buffer {
+    const locals: Buffer[] = [];
+    const centrals: Buffer[] = [];
+    let offset = 0;
+    for (const name of names) {
+        const bytes = Buffer.from(name, 'latin1');
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(bytes.length, 26);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0);
+        central.writeUInt16LE(bytes.length, 28);
+        central.writeUInt32LE(offset, 42);
+        locals.push(local, bytes);
+        centrals.push(central, bytes);
+        offset += 30 + bytes.length;
+    }
+    const directory = Buffer.concat(centrals);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(names.length, 8);
+    end.writeUInt16LE(names.length, 10);
+    end.writeUInt32LE(directory.length, 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, directory, end]);
+}
+
+const KEYNOTE = zipWith(['Metadata/Properties.plist', 'Index/Document.iwa', 'preview.jpg']);
+
+test('a .key file that is a Keynote package passes; one that is not is refused', async () => {
+    for (const [name, entry] of [['deck.key', 'Index/Document.iwa'], ['old-deck.key', 'index.apxl'], ['deck-09.key', 'Index.zip']]) {
+        const deck = fileIn(name, zipWith(['Metadata/Properties.plist', entry]));
+        assert.deepEqual((await prepareUploads([deck])).map((f) => f.name), [name]);
+    }
     const server = fileIn('server.key', 'not a zip');
     await assert.rejects(prepareUploads([server]), (e: any) => /looks like a key, certificate or credential/.test(e.message));
 });
 
-test('a .pem file is refused even with a zip header when it is a backup of another rule', async () => {
-    // A zip header lets only *.key and *.pem (and their backups) through.
-    const pem = fileIn('bundle.pem.bak', ZIP);
-    assert.deepEqual((await prepareUploads([pem])).map((f) => f.name), ['bundle.pem.bak']);
-    const p12 = fileIn('cert.p12', ZIP);
-    await assert.rejects(prepareUploads([p12]), (e: any) => /looks like a key/.test(e.message));
+test('a .key file with only a zip signature, or a zip that is not a Keynote package, is refused', async () => {
+    for (const content of [ZIP, zipWith(['id_rsa', 'notes.txt']), zipWith(['Index/Document.iwa.txt'])]) {
+        const path = fileIn('server.key', content);
+        await assert.rejects(prepareUploads([path]), (e: any) => /looks like a key, certificate or credential/.test(e.message));
+    }
+});
+
+test('a .pem file, its backup and a .p12 are refused even when they are Keynote packages', async () => {
+    for (const name of ['bundle.pem', 'bundle.pem.bak', 'cert.p12']) {
+        const path = fileIn(name, KEYNOTE);
+        await assert.rejects(prepareUploads([path]), (e: any) => /looks like a key/.test(e.message));
+    }
 });
 
 test('the refusal says how to send a file that is not a secret', async () => {
