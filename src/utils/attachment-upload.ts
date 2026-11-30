@@ -115,10 +115,13 @@ export interface BlobStorage {
  * lost. This wraps `put` so the request it makes through the global `fetch` is
  * observed, and its status or cause is put back on the error it throws. Only
  * requests made inside `put` are observed (scoped by AsyncLocalStorage), and
- * the global `fetch` is replaced only while a `put` runs.
+ * the global `fetch` is replaced only while a `put` runs. A client without a
+ * `put` (one used only for downloads) is returned untouched.
  */
 export function keepUploadStatus<T extends BlobStorage>(storage: T): T {
-    const put = storage.put.bind(storage);
+    const original = (storage as Partial<BlobStorage> | undefined)?.put;
+    if (typeof original !== 'function') return storage;
+    const put = original.bind(storage);
     storage.put = async (...args: Parameters<BlobStorage['put']>) => {
         const seen: PutRequest = {};
         const release = observeFetch();

@@ -691,3 +691,84 @@ test('an upload to a refused connection leaves the call retryable, with no key',
         return true;
     });
 });
+
+test('a storage client without put is returned untouched, its downloads unchanged', () => {
+    const original = globalThis.fetch;
+    const read = async (id: string) => Buffer.from(id);
+    const storage: any = { read, remove: async () => {} };
+    assert.equal(keepUploadStatus(storage), storage);
+    assert.equal(storage.put, undefined);
+    assert.equal(storage.read, read);
+    assert.equal(globalThis.fetch, original);
+});
+
+/** A storage client whose put sends one request through the global fetch, then waits for its gate to open. */
+function gatedStorage() {
+    const gates: Array<() => void> = [];
+    const storage = keepUploadStatus({
+        async put(objectName: string) {
+            const response = await globalThis.fetch(`http://upload.test/${objectName}`);
+            await new Promise<void>((done) => gates.push(done));
+            if (!response.ok) throw new Error(`refused ${objectName}`);
+            return { _id: objectName };
+        },
+        async remove() {},
+    });
+    return { storage, open: (i: number) => gates[i](), opened: () => gates.length };
+}
+
+async function until(ready: () => boolean): Promise<void> {
+    while (!ready()) await new Promise((r) => setImmediate(r));
+}
+
+for (const firstEnds of [true, false]) {
+    test(`overlapping puts keep their own status and restore fetch (${firstEnds ? 'first' : 'second'} ends first)`, async () => {
+        const original = globalThis.fetch;
+        const statusOf: Record<string, number> = { a: 401, b: 503, outside: 418 };
+        const sent: string[] = [];
+        const base = (async (input: any) => {
+            const name = String(input).split('/').pop()!;
+            sent.push(name);
+            return new Response('x', { status: statusOf[name] });
+        }) as typeof fetch;
+        globalThis.fetch = base;
+        try {
+            const { storage, open, opened } = gatedStorage();
+            const a = storage.put('a', Buffer.from('a'), 'text/plain').catch((e) => e);
+            await until(() => opened() === 1);
+            const observed = globalThis.fetch;
+            assert.notEqual(observed, base, 'fetch is observed while a put runs');
+            const b = storage.put('b', Buffer.from('b'), 'text/plain').catch((e) => e);
+            await until(() => opened() === 2);
+            assert.equal(globalThis.fetch, observed, 'a second put does not wrap fetch again');
+
+            const outside = await globalThis.fetch('http://upload.test/outside');
+            assert.equal(outside.status, 418, 'a request outside any put passes through');
+
+            open(firstEnds ? 0 : 1);
+            await (firstEnds ? a : b);
+            assert.equal(globalThis.fetch, observed, 'fetch stays observed while the other put runs');
+            open(firstEnds ? 1 : 0);
+            await (firstEnds ? b : a);
+            assert.equal(globalThis.fetch, base, 'the original fetch is restored after the last put');
+
+            assert.equal((await a).status, 401, 'put a keeps its own status');
+            assert.equal((await b).status, 503, 'put b keeps its own status');
+            assert.deepEqual(sent.sort(), ['a', 'b', 'outside']);
+        } finally {
+            globalThis.fetch = original;
+        }
+    });
+}
+
+test('a put that throws before any request still restores fetch', async () => {
+    const original = globalThis.fetch;
+    const storage = keepUploadStatus({
+        async put(): Promise<undefined> {
+            throw new Error('bad input');
+        },
+        async remove() {},
+    });
+    await assert.rejects(storage.put('k', Buffer.from(''), 'text/plain'), /bad input/);
+    assert.equal(globalThis.fetch, original);
+});
