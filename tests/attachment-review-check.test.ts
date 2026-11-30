@@ -507,6 +507,17 @@ for (const name of ['service-account.json.bak', 'service_account.json.orig', 'gc
     });
 }
 
+// --- Review round 3, security 4: secret and credential need both boundaries -
+
+test('a name with secret or credential inside a longer word passes', async () => {
+    const names = ['nonsecret-notes.md', 'topsecretary.txt', 'noncredential-list.md', 'NONSECRET.md'];
+    assert.deepEqual((await prepareUploads(filesIn(names))).map((f) => f.name), names);
+});
+
+for (const name of ['client_secret.json', 'my_secret_key.txt', 'credentials.json', 'my secret.txt', 'db.secret.yaml', 'aws-credentials', 'clientSecret.json', '2secret.txt']) {
+    test(`secret or credential between word breaks (${name}) is refused`, () => refusedAsSecret(name));
+}
+
 // --- Review round 3, code 2: a call-ending error names earlier blobs -------
 
 test('a call ended by a later file names an earlier pending key and is not retryable', async () => {

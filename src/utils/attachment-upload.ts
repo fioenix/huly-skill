@@ -515,15 +515,32 @@ const SECRET_NAMES: { label: string; pattern: RegExp; byContent?: boolean }[] = 
     { label: '*.key, *.pem', pattern: new RegExp(String.raw`\.(key|pem)${BACKUP}`, 'i'), byContent: true },
 ];
 
-/** Whole words only, on every segment below the root: `secrets/db.yaml`, `client_secret.json`, not `secretary-notes.md`. */
-const SECRET_WORDS = { label: 'secret, credential', pattern: /secrets?(?![a-z])|credentials?(?![a-z])/i };
+/**
+ * Whole words only, on every segment below the root: `secrets/db.yaml`,
+ * `client_secret.json`, `my secret.txt`, not `secretary-notes.md` or
+ * `nonsecret-notes.md`. Anything but a letter breaks a word (`_`, `-`, `.`,
+ * a space, a digit; path separators split segments), and so does a lower-case
+ * letter before an upper-case one (`clientSecret.json`).
+ */
+const SECRET_WORDS = {
+    label: 'secret, credential',
+    test(segment: string): boolean {
+        for (const match of segment.matchAll(/secrets?|credentials?/gi)) {
+            const before = segment[match.index - 1] ?? '';
+            const after = segment[match.index + match[0].length] ?? '';
+            const camel = /[a-z]/.test(before) && /[A-Z]/.test(match[0][0]);
+            if ((!/[a-z]/i.test(before) || camel) && !/[a-z]/i.test(after)) return true;
+        }
+        return false;
+    },
+};
 
 const PRIVATE_KEY_HEADER = /^\s*-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----/;
 const ZIP_HEADER = Buffer.from('PK\x03\x04', 'latin1');
 
 /** The first rule a name or segment breaks; a rule judged by content only when no other one applies. */
 function secretName(names: string[], segments: string[]): { label: string; byContent: boolean } | null {
-    if (segments.some((segment) => SECRET_WORDS.pattern.test(segment))) return { label: SECRET_WORDS.label, byContent: false };
+    if (segments.some((segment) => SECRET_WORDS.test(segment))) return { label: SECRET_WORDS.label, byContent: false };
     const hits = SECRET_NAMES.filter((s) => names.some((name) => s.pattern.test(name)));
     const strict = hits.find((s) => !s.byContent);
     if (strict) return { label: strict.label, byContent: false };
