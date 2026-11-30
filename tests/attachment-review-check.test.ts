@@ -498,6 +498,15 @@ test('report.pdf, keynote.txt, id_rsa.pub and minutes-notes.md pass the name rul
     assert.deepEqual(files.map((f) => f.name), ['report.pdf', 'keynote.txt', 'id_rsa.pub', 'minutes-notes.md']);
 });
 
+// --- Review round 3, security 1: service-account backups stay refused ------
+
+for (const name of ['service-account.json.bak', 'service_account.json.orig', 'gcp-service-account-prod.json.old', 'service-account.json~']) {
+    test(`a service-account backup (${name}) is refused`, async () => {
+        const path = fileIn(name, '{"type": "service_account", "private_key_id": "synthetic"}');
+        await assert.rejects(prepareUploads([path]), (e: any) => /looks like a key, certificate or credential/.test(e.message));
+    });
+}
+
 // --- Review round 3, code 2: a call-ending error names earlier blobs -------
 
 test('a call ended by a later file names an earlier pending key and is not retryable', async () => {

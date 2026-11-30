@@ -511,7 +511,7 @@ const SECRET_NAMES: { label: string; pattern: RegExp; byContent?: boolean }[] = 
     // `env.d.ts`, `env.example` and the like are code or templates, not secrets.
     { label: '*.env, env.*', pattern: new RegExp(String.raw`\.env${BACKUP}|^env\.(?!(example|sample|template|dist|md|txt|ts|js|mjs|cjs|py|rb|go|rs)$)[a-z0-9_-]+${BACKUP}`, 'i') },
     { label: 'kubeconfig', pattern: new RegExp(String.raw`^kubeconfig(\.ya?ml)?${BACKUP}`, 'i') },
-    { label: 'service-account *.json', pattern: /service[-_]?account.*\.json$/i },
+    { label: 'service-account *.json', pattern: new RegExp(String.raw`service[-_]?account.*\.json${BACKUP}`, 'i') },
     { label: '*.key, *.pem', pattern: new RegExp(String.raw`\.(key|pem)${BACKUP}`, 'i'), byContent: true },
 ];
 
