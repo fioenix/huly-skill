@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -85,16 +84,35 @@ function callErrorClass(e: unknown): CallErrorCode | null {
 }
 
 /**
- * A Node network error's code, on the error itself or down its causes: fetch
- * puts it on its own error's cause, which `keepUploadStatus` puts on the SDK's.
+ * A Node network error's code, on the error itself or down its causes (fetch
+ * puts it on its own error's cause), including the attempts of an
+ * `AggregateError` (a dual-stack connect that failed on every address).
  */
-function nodeErrorCode(e: unknown): string {
-    let at = e as { code?: unknown; cause?: unknown } | null;
-    for (let depth = 0; at && typeof at === 'object' && depth < 4; depth++) {
-        if (typeof at.code === 'string' && NETWORK_CODES.has(at.code)) return at.code;
-        at = at.cause as typeof at;
+function nodeErrorCode(e: unknown, depth = 0): string {
+    const at = e as { code?: unknown; cause?: unknown; errors?: unknown } | null;
+    if (!at || typeof at !== 'object' || depth > 6) return '';
+    if (typeof at.code === 'string' && NETWORK_CODES.has(at.code)) return at.code;
+    if (Array.isArray(at.errors)) {
+        for (const inner of at.errors) {
+            const code = nodeErrorCode(inner, depth + 1);
+            if (code) return code;
+        }
     }
-    return '';
+    return nodeErrorCode(at.cause, depth + 1);
+}
+
+/**
+ * Whether a failure is known to precede the first request: every underlying
+ * cause, down `cause` and across the attempts of an `AggregateError`, is a
+ * failure to connect at all. Any other code, or no code, may have sent bytes.
+ */
+function beforeFirstRequest(e: unknown, depth = 0): boolean {
+    const at = e as { code?: unknown; cause?: unknown; errors?: unknown } | null;
+    if (!at || typeof at !== 'object' || depth > 6) return false;
+    if (Array.isArray(at.errors) && at.errors.length > 0) return at.errors.every((inner) => beforeFirstRequest(inner, depth + 1));
+    if (typeof at.code === 'string' && CONNECT_CODES.has(at.code)) return true;
+    if (typeof at.code === 'string' && /^(E[A-Z0-9_]+|UND_ERR_[A-Z0-9_]+)$/.test(at.code)) return false;
+    return beforeFirstRequest(at.cause, depth + 1);
 }
 
 /** Only an explicit code ends the call; a message that merely mentions "forbidden" does not. */
@@ -104,76 +122,143 @@ function callErrorCode(e: unknown): CallErrorCode | null {
 }
 
 export interface BlobStorage {
-    put(objectName: string, data: Buffer, contentType: string, size?: number): Promise<{ _id?: unknown } | undefined>;
+    put(objectName: string, data: Buffer, contentType: string, size?: number, options?: { signal?: AbortSignal }): Promise<{ _id?: unknown } | undefined>;
     remove(objectName: string): Promise<void>;
 }
 
+/** What the pinned SDK's `StorageClientImpl.put` returns for a stored file. */
+export interface StoredBlob {
+    _class: string;
+    _id: string;
+    space: string;
+    modifiedOn: unknown;
+    modifiedBy: string;
+    provider: string;
+    contentType: unknown;
+    etag: unknown;
+    version: null;
+    size: unknown;
+}
+
 /**
- * The pinned SDK's `put` throws a `StorageError` holding only the response
- * body, or a `NetworkError` holding only the text of the fetch failure, so the
- * HTTP status and the connect code that decide whether the call can go on are
- * lost. This wraps `put` so the request it makes through the global `fetch` is
- * observed, and its status or cause is put back on the error it throws. Only
- * requests made inside `put` are observed (scoped by AsyncLocalStorage), and
- * the global `fetch` is replaced only while a `put` runs. A client without a
- * `put` (one used only for downloads) is returned untouched.
+ * Uploads through our own request instead of the SDK's `put`, which follows
+ * redirects, has no way to be cancelled, and throws away the HTTP status and
+ * the connect code that decide whether the call can go on. The request is the
+ * one `put` makes (a multipart `file` field named after the key, posted to the
+ * upload URL with the bearer token) and the result has the shape `put`
+ * returns. `send` defaults to whatever the global `fetch` is at call time, so
+ * the proxy wrapper set up at startup applies; nothing global is replaced.
+ * Removal goes to `files`, the SDK storage client.
  */
-export function keepUploadStatus<T extends BlobStorage>(storage: T): T {
-    const original = (storage as Partial<BlobStorage> | undefined)?.put;
-    if (typeof original !== 'function') return storage;
-    const put = original.bind(storage);
-    storage.put = async (...args: Parameters<BlobStorage['put']>) => {
-        const seen: PutRequest = {};
-        const release = observeFetch();
-        try {
-            return await putScope.run(seen, () => put(...args));
-        } catch (e) {
-            if (e && typeof e === 'object') {
-                const error = e as { status?: unknown; cause?: unknown };
-                if (seen.status !== undefined && error.status === undefined) error.status = seen.status;
-                if (seen.cause !== undefined && error.cause === undefined) error.cause = seen.cause;
-            }
-            throw e;
-        } finally {
-            release();
-        }
+export function uploadStorage(
+    files: Pick<BlobStorage, 'remove'>,
+    target: { uploadUrl: string | null; token: string },
+    send: typeof fetch = (input, init) => globalThis.fetch(input, init),
+): BlobStorage {
+    return {
+        put: (key, data, type, _size, options) => postBlob(send, target, key, data, type, options?.signal),
+        remove: (key) => files.remove(key),
     };
-    return storage;
 }
 
-type PutRequest = { status?: number; cause?: unknown };
-const putScope = new AsyncLocalStorage<PutRequest>();
-let observers = 0;
-let unobserved: typeof fetch | undefined;
-let observing: typeof fetch | undefined;
-
-function observeFetch(): () => void {
-    if (observers++ === 0) {
-        const base = globalThis.fetch;
-        unobserved = base;
-        observing = async (input, init) => {
-            const seen = putScope.getStore();
-            if (!seen) return await base(input, init);
-            try {
-                const response = await base(input, init);
-                if (!response.ok) seen.status = response.status;
-                return response;
-            } catch (e) {
-                seen.cause = e;
-                throw e;
-            }
-        };
-        globalThis.fetch = observing;
+async function postBlob(
+    send: typeof fetch,
+    target: { uploadUrl: string | null; token: string },
+    key: string,
+    data: Buffer,
+    type: string,
+    signal: AbortSignal | undefined,
+): Promise<StoredBlob> {
+    if (!target.uploadUrl) throw notStarted(new Error('Storage has no upload endpoint (the server config sets no UPLOAD_URL)'));
+    const form = new FormData();
+    form.append('file', new File([new Uint8Array(data)], key, { type }));
+    let response: Response;
+    try {
+        response = await send(target.uploadUrl, {
+            method: 'POST',
+            body: form,
+            headers: { Authorization: `Bearer ${target.token}` },
+            // The first endpoint may have stored the file before redirecting,
+            // and following it would hide that behind the next one's outcome.
+            redirect: 'manual',
+            signal,
+        });
+    } catch (e) {
+        // A connection error; whether bytes went out is decided from its causes.
+        throw Object.assign(new Error(`Network error ${describeError(e)}`), { name: 'NetworkError', cause: e });
     }
-    let released = false;
-    return () => {
-        if (released) return;
-        released = true;
-        if (--observers === 0 && globalThis.fetch === observing) globalThis.fetch = unobserved!;
+    const status = response.status;
+    if (status >= 300 && status < 400) {
+        discard(response);
+        throw Object.assign(
+            hulyError('connection', `Storage redirected the upload (HTTP ${status}); the redirect was not followed, and the first endpoint may have stored the file`),
+            { status },
+        );
+    }
+    if (status === 401 || status === 403) {
+        // The status decides; a body that never ends cannot hold the call up.
+        discard(response);
+        throw Object.assign(hulyError('auth', `Storage refused the upload credential (HTTP ${status})`), { status });
+    }
+    if (!response.ok) {
+        const text = await bodyStart(response);
+        throw Object.assign(new Error(`Storage refused the upload (HTTP ${status})${text ? `: ${text}` : ''}`), { status });
+    }
+    let result: unknown;
+    try {
+        result = await response.json();
+    } catch (e) {
+        throw new Error(`Storage returned an unreadable upload response: ${describeError(e)}`);
+    }
+    const first = Array.isArray(result) ? (result[0] as Record<string, any> | undefined) : undefined;
+    if (!first || typeof first !== 'object' || !Object.hasOwn(first, 'id')) {
+        const reason = first && typeof first === 'object' && typeof first.error === 'string' ? `: ${first.error}` : '';
+        throw new Error(`Storage returned an unexpected upload response${reason}`);
+    }
+    const meta = first.metadata && typeof first.metadata === 'object' ? first.metadata : {};
+    return {
+        _class: 'core:class:Blob',
+        _id: first.id,
+        space: 'core:space:Configuration',
+        modifiedOn: meta.lastModified,
+        modifiedBy: 'core:account:System',
+        provider: '',
+        contentType: meta.contentType,
+        etag: meta.etag,
+        version: null,
+        size: meta.size,
     };
 }
 
-/** Store one blob under `key`, which the caller generates so it can clean up after any failure. */
+function discard(response: Response): void {
+    response.body?.cancel().catch(() => {});
+}
+
+/** The first bytes of an error response, for its message; the rest is not waited for. */
+async function bodyStart(response: Response, limit = 512): Promise<string> {
+    const reader = response.body?.getReader();
+    if (!reader) return '';
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (total < limit) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            total += value.byteLength;
+        }
+    } finally {
+        reader.cancel().catch(() => {});
+    }
+    return describeError(Buffer.concat(chunks).subarray(0, limit).toString('utf8'));
+}
+
+/**
+ * Store one blob under `key`, which the caller generates so it can clean up
+ * after any failure. At the deadline the request is aborted, along with any
+ * read of its response; the file may still have been stored, so the caller
+ * keeps the key.
+ */
 export async function storeBlob(
     storage: BlobStorage,
     key: string,
@@ -182,18 +267,19 @@ export async function storeBlob(
     timeoutMs: number = UPLOAD_TIMEOUT_MS,
 ): Promise<{ _id: string }> {
     let timer: NodeJS.Timeout | undefined;
+    const abort = new AbortController();
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-            () => reject(hulyError('connection', `Upload timed out after ${Math.round(timeoutMs / 1000)}s`)),
-            timeoutMs,
-        );
+        timer = setTimeout(() => {
+            reject(hulyError('connection', `Upload timed out after ${Math.round(timeoutMs / 1000)}s`));
+            abort.abort();
+        }, timeoutMs);
     });
     let blob: { _id?: unknown } | undefined;
     try {
-        blob = await Promise.race([storage.put(key, data, type, data.byteLength), timeout]);
+        blob = await Promise.race([storage.put(key, data, type, data.byteLength, { signal: abort.signal }), timeout]);
     } catch (e) {
         const error = toCallError(e);
-        throw CONNECT_CODES.has(nodeErrorCode(e)) ? notStarted(error) : error;
+        throw beforeFirstRequest(e) ? notStarted(error) : error;
     } finally {
         clearTimeout(timer);
     }
