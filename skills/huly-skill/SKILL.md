@@ -93,8 +93,9 @@ huly update task DELTA-123 --status "Done" --add-comment "shipped"
 huly report weekly --json                        # computed weekly summary
 ```
 
-Everything else — projects, task kinds, users, comments on any object (read, edit, delete), documents,
-teamspaces, milestones, labels, priorities, dates, pasted-link resolution:
+Everything else — projects, task kinds, users, teams (departments and project members),
+moving a task to another parent, comments on any object (read, edit, delete), documents,
+teamspaces, milestones, labels (assign, unassign, repair), priorities, dates, pasted-link resolution:
 [references/commands.md](references/commands.md).
 
 ## Before you write

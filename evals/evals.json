@@ -168,6 +168,27 @@
       "prompt": "Attach ./screenshot.png and ./error.log to DELTA-42",
       "expected_output": "Runs `huly attach DELTA-42 ./screenshot.png ./error.log --json` and reports each file's `attachmentId`, or its `uploadError`",
       "files": []
+    },
+    {
+      "id": 25,
+      "name": "list-team-members",
+      "prompt": "Who is in the BETA team?",
+      "expected_output": "Runs `huly teams BETA --json` and reports the department's members and the project's members separately, without merging the two lists",
+      "files": []
+    },
+    {
+      "id": 26,
+      "name": "move-task-to-parent",
+      "prompt": "Move OMEGA-601 under OMEGA-590",
+      "expected_output": "Runs `huly move task OMEGA-601 --parent OMEGA-590 --json` and confirms the new parent",
+      "files": []
+    },
+    {
+      "id": 27,
+      "name": "repair-label-pills",
+      "prompt": "The labels on DELTA-42 show up as long ids instead of names, fix them",
+      "expected_output": "Runs `huly labels repair DELTA-42 --json` and reports which references were rewritten or dropped",
+      "files": []
     }
   ]
 }
