@@ -6,7 +6,7 @@ import { listComments, getCommentById, updateComment, deleteComment, CommentItem
 
 export function commentsCommand() {
     const cmd = new Command('comments')
-        .description('Read comments attached to any Huly object (issue, milestone, document, ...)');
+        .description('Read, edit and delete comments attached to any Huly object (issue, milestone, document, ...)');
 
     cmd.command('list')
         .description('List comments on an object by its internal _id')
