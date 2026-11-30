@@ -302,8 +302,11 @@ test('HULY_UPLOAD_ROOT=/dev/shm is refused as too broad', { skip: !existsSync('/
     await refusedAsRoot('/dev/shm');
 });
 
+// Only when tmpdir() is the system-managed per-user `…/T` itself: a custom
+// TMPDIR deeper under /private/var/folders is not a system temp, so the policy
+// rightly admits the roots this test expects refused.
 test('HULY_UPLOAD_ROOT set to the grandparent of a macOS temp directory is refused', {
-    skip: !realpathSync(tmpdir()).startsWith('/private/var/folders/'),
+    skip: !/^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(realpathSync(tmpdir())),
 }, async () => {
     await refusedAsRoot(dirname(dirname(realpathSync(tmpdir()))));
     await refusedAsRoot('/private/var/folders');
