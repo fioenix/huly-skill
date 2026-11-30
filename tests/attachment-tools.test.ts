@@ -25,12 +25,13 @@ function tempDir(): string {
 
 /** Dummy credentials that point nowhere, so nothing here can reach a real workspace. */
 function isolatedEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+    // Unset, not '': a set-but-empty HULY_MCP_AUTH_TOKEN now stops HTTP startup.
+    const { HULY_MCP_AUTH_TOKEN: _authToken, ...env } = process.env;
     return {
-        ...process.env,
+        ...env,
         HULY_HOST: 'http://127.0.0.1:9',
         HULY_WORKSPACE_ID: '00000000-0000-0000-0000-000000000000',
         HULY_API_KEY: 'test-token-not-real',
-        HULY_MCP_AUTH_TOKEN: '',
         HULY_REQUIRE_CALLER_TOKEN: 'false',
         // Empty reads as unset, so the machine's own roots never leak in.
         HULY_UPLOAD_ROOT: '',
