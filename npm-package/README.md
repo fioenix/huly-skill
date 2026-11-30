@@ -1,6 +1,6 @@
 # @fioenix/huly-mcp
 
-MCP server for [Huly](https://huly.io) project management. Exposes tasks, projects, labels, documents, milestones, and comments as MCP tools — usable from any MCP client (Claude, Google Antigravity, OpenAI Codex, and Claude Cowork).
+MCP server for [Huly](https://huly.io) project management. Exposes tasks, projects, teams, labels, documents, milestones, and comments as MCP tools — usable from any MCP client (Claude, Google Antigravity, OpenAI Codex, and Claude Cowork).
 
 The package is a single self-contained bundle: `npx` runs it with no install step.
 
@@ -69,8 +69,9 @@ Serves `POST /mcp` (default port `3000`, override with `PORT`) and `GET /health`
 `x-huly-token` are refused with `400`. `x-huly-url` must be a bare origin equal
 to `HULY_HOST`'s or listed in `HULY_MCP_ALLOWED_HOSTS` (comma-separated full
 origins), and a host other than `HULY_HOST` also needs `x-huly-workspace`.
-`HULY_REQUIRE_CALLER_TOKEN=true` answers a request without `x-huly-token` with
-`401` instead of falling back to the server's token.
+`HULY_REQUIRE_CALLER_TOKEN=true` (exactly `true`; any other value leaves it off)
+answers a request without `x-huly-token`, or with one that is blank once
+trimmed, with `401` instead of falling back to the server's token.
 
 ## Tools
 
@@ -87,7 +88,7 @@ origins), and a host other than `HULY_HOST` also needs `x-huly-workspace`.
 
 `huly_get_comments` reads comments on **any** object (issue, milestone, document, …) by its internal `_id`, with thread replies nested in `replies`; `huly_get_comment` resolves a single comment by the `message` `_id` from a chunter link.
 
-Every tool returns a JSON envelope: `{ "status": "ok", ... }` or `{ "status": "error", "error": "...", "code": "...", "retryable": false }`, where `code` is `auth`, `connection`, `not_found`, `invalid_input` or `unknown`.
+Every tool returns a JSON envelope: `{ "status": "ok", ... }` or `{ "status": "error", "error": "...", "code": "...", "retryable": true|false }`, where `code` is `auth`, `connection`, `not_found`, `invalid_input` or `unknown`.
 
 Arguments are validated strictly: an unrecognised argument is rejected with
 `unrecognized_keys` instead of being ignored, so a call failing that way means a

@@ -233,8 +233,9 @@ export HULY_UPLOAD_ROOT="$HOME/huly-files"     # optional: only place huly attac
 
 With `HTTPS_PROXY` set, the CLI and MCP server route both `fetch` and the
 WebSocket through it and still verify certificates. A proxy that intercepts TLS
-needs its CA in `NODE_EXTRA_CA_CERTS`; setting `NODE_TLS_REJECT_UNAUTHORIZED=0`
-yourself turns verification off, as an explicit choice. Details:
+needs its CA in `NODE_EXTRA_CA_CERTS`, which is the way to trust it. Setting
+`NODE_TLS_REJECT_UNAUTHORIZED=0` yourself turns verification off, which lets
+anyone on the network path impersonate Huly and read your token. Details:
 [setup.md](./skills/huly-skill/references/setup.md#claude-cowork-sandbox).
 
 ### Verify

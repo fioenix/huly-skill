@@ -204,8 +204,8 @@ which are released together under the same number.
   `prosemirror-view` ≥1.42.3, `@hono/node-server` 2.x (1.x has no fix; the SDK
   accepts `^2.0.5`) with `hono` ≥4.13.16, and one `prosemirror-model` so the
   newer view does not run beside a second copy of the schema code.
-- Checked: the MCP server lists the same 31 tools and still rejects unknown
-  arguments; markdown → markup → markdown gives byte-identical output to 1.10.4.
+- Checked: after these bumps the MCP server lists the same tools as before them
+  and still rejects unknown arguments; markdown → markup → markdown gives byte-identical output to 1.10.4.
 - `@tiptap/core` GHSA-cp6q-959q-f8rh: the advisory database lists only 3.30.4
   as patched, outside the 2.x line Huly requires, so `pnpm audit:shipped` now
   accepts it until 2027-02-28 as a dated exception with its evidence, and fails
