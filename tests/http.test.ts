@@ -368,7 +368,8 @@ test('the listening line brackets an IPv6 address', () => {
 // would otherwise yield a guard nobody can pass (the HTTP parser trims the
 // header) or, trimmed silently, an open endpoint. Refusing to start says so.
 test('an auth token that is blank or padded with whitespace refuses to start', () => {
-    for (const value of ['   ', ' secret', 'secret\n']) {
+    // '' is set but empty: an empty string is falsy, so it must not read as unset.
+    for (const value of ['', '   ', '\t\n', ' secret', 'secret\n']) {
         process.env.HULY_MCP_AUTH_TOKEN = value;
         try {
             assert.throws(() => createHttpApp(async () => {}), /HULY_MCP_AUTH_TOKEN/);

@@ -229,6 +229,15 @@ paths taken from issue or comment text.
 export HULY_UPLOAD_ROOT="$HOME/huly-files"     # optional: only place huly attach / huly_add_attachment may read
 ```
 
+### Behind a proxy
+
+With `HTTPS_PROXY` set, the CLI and MCP server route both `fetch` and the
+WebSocket through it and still verify certificates. A proxy that intercepts TLS
+needs its CA in `NODE_EXTRA_CA_CERTS`, which is the way to trust it. Setting
+`NODE_TLS_REJECT_UNAUTHORIZED=0` yourself turns verification off, which lets
+anyone on the network path impersonate Huly and read your token. Details:
+[setup.md](./skills/huly-skill/references/setup.md#claude-cowork-sandbox).
+
 ### Verify
 
 ```bash
@@ -254,8 +263,9 @@ huly move task DELTA-20 --parent DELTA-16   # Re-parent (same project); --no-par
 huly delete task DELTA-123 --yes      # Requires confirmation
 ```
 
-### Task kinds
+### Projects and task kinds
 ```bash
+huly projects                         # All projects in the workspace
 huly kinds --project OMEGA            # Task types in a project → IDs for --kind-id
 ```
 
@@ -292,6 +302,8 @@ Reads `activity:class:DocUpdateMessage` + `chunter:class:ChatMessage`, resolves 
 huly comments list <objectId>                 # Comments on any object (issue, milestone, doc, …)
 huly comments list <milestoneId> --class milestone
 huly comments get <messageId>                 # One comment by _id (the "message" param in a chunter link)
+huly comments update <messageId> "new body"   # Edit a comment in place
+huly comments delete <messageId> --yes        # Delete a comment (irreversible)
 ```
 
 Generalises comment reading beyond issues: queries `chunter:class:ChatMessage` by `attachedTo` (not hard-wired to `Issue`), so it works on milestones, documents, and any `Doc`. Thread replies (`chunter:class:ThreadMessage`) are nested under their parent in `replies`. Bodies are inline markup-JSON, converted to markdown locally. For issues, `huly activity <identifier>` is friendlier (accepts `LAMBD-568`, merges changes + comments).
@@ -347,6 +359,8 @@ way. `auth` errors carry a `hint`. The MCP tools return the identical envelope.
 ## MCP Server
 
 Besides the CLI skill, the same Huly operations are exposed as an **MCP server** — a better fit for Claude Cowork and any MCP-capable client. It is published to npm as [`@fioenix/huly-mcp`](https://www.npmjs.com/package/@fioenix/huly-mcp) and runs via `npx` with no install step.
+
+It exposes 36 `huly_*` tools over stdio and 35 over HTTP, where `huly_add_attachment` is left out; the full list is in [`npm-package/README.md`](./npm-package/README.md#tools).
 
 A single entry point picks its transport from `HULY_MCP_TRANSPORT` (`stdio` default, or `http`). By default every caller shares the server's one set of Huly credentials; over HTTP a caller can bring its own (see *Per-caller Huly credentials* below). Full templates: [`examples/agents/`](./examples/agents).
 

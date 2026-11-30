@@ -1,11 +1,11 @@
 ---
 name: huly-skill
-description: "Manages tasks, projects, labels, documents, milestones, and contacts in Huly project management. Use when the user asks to list tasks, create issues, update status, check what's overdue, generate daily/weekly reports, manage labels/tags, create or read documents, work with milestones, create subtasks under a parent issue, look up workspace people, or read, edit and delete comments/activity (on issues, milestones, or any object — including thread replies) in Huly. Supports both human-readable output and structured JSON mode for programmatic agent use."
+description: "Manages tasks, projects, labels, documents, milestones, and contacts in Huly project management. Use when the user asks to list tasks, create issues, update status, check what's overdue, generate daily/weekly reports, manage labels/tags, create or read documents, work with milestones, create subtasks or move a task under another parent, look up workspace people, list teams and their members, repair label pills, or read, edit and delete comments/activity (on issues, milestones, or any object — including thread replies) in Huly. Supports both human-readable output and structured JSON mode for programmatic agent use."
 license: MIT
 compatibility: "Node.js 20.18.1+. Requires environment variables: HULY_HOST, HULY_WORKSPACE_ID, HULY_API_KEY. Zero-install: all dependencies are bundled."
 metadata:
   author: fioenix
-  version: "1.10.4"
+  version: "1.11.0"
   repository: https://github.com/fioenix/huly-skill
 ---
 
@@ -93,8 +93,9 @@ huly update task DELTA-123 --status "Done" --add-comment "shipped"
 huly report weekly --json                        # computed weekly summary
 ```
 
-Everything else — projects, task kinds, users, comments on any object (read, edit, delete), documents,
-teamspaces, milestones, labels, priorities, dates, pasted-link resolution:
+Everything else — projects, task kinds, users, teams (departments and project members),
+moving a task to another parent, comments on any object (read, edit, delete), documents,
+teamspaces, milestones, labels (assign, unassign, repair), priorities, dates, pasted-link resolution:
 [references/commands.md](references/commands.md).
 
 ## Before you write

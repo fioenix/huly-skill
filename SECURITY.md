@@ -41,7 +41,10 @@ Every advisory that reaches a **shipped bundle** is closed, by forcing a patched
 version through `overrides` in `pnpm-workspace.yaml` where upstream has not moved.
 `pnpm audit:shipped` enforces that on every push: it rebuilds both bundles, maps
 each input back to its package, and fails if a vulnerable package is actually
-inside `bin/mcp.cjs` or `bin/bundle.cjs`.
+inside `bin/mcp.cjs` or `bin/bundle.cjs`. One dated exception remains:
+`@tiptap/core` GHSA-cp6q-959q-f8rh, whose advisory lists only 3.x as patched
+while Huly requires 2.x. The bundle carries 2.27.3, the official 2.x backport of
+the fix, and the exception expires on 2027-02-28.
 
 The advisories that remain are in packages present at build time and absent at run
 time — `svelte` and `dompurify` (Svelte UI components inside

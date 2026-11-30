@@ -18,8 +18,9 @@ export function createHttpApp(handle: McpRequestHandler): Express {
     const authToken = process.env.HULY_MCP_AUTH_TOKEN;
     // The HTTP parser trims the Authorization header, so a padded secret could
     // never match, and trimming it here would turn a blank one into an open
-    // endpoint. Neither is what the operator meant: refuse to start.
-    if (authToken && authToken.trim() !== authToken) {
+    // endpoint. Neither is what the operator meant: refuse to start. Set but
+    // empty counts too: '' is falsy and would otherwise leave the endpoint open.
+    if (authToken !== undefined && (authToken.trim() === '' || authToken.trim() !== authToken)) {
         throw new Error('HULY_MCP_AUTH_TOKEN is blank or has leading/trailing whitespace; set the secret exactly, or unset it');
     }
     const authDigest = authToken ? digest(authToken) : null;

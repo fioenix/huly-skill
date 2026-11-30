@@ -3,51 +3,85 @@
 Versions cover both `huly-skill` (CLI) and `@fioenix/huly-mcp` (MCP server),
 which are released together under the same number.
 
-## Unreleased
-### Added — upload attachments to a task
-- `huly attach <id> <file...>` and the MCP tool `huly_add_attachment`
-  (`taskId`, `paths`) upload local files to the issue: each is stored over the
-  HTTP upload endpoint, then recorded as an `attachment:class:Attachment` in the
-  issue's `attachments` collection, so `huly task` lists it. The result carries
-  `uploaded`, `failed` and per file `path` (the absolute local path),
-  `name`, `type`, `size`, `attachmentId` and `blobId`, or `uploadError` while
-  the others still go, plus `cleanupError` (also in the text output) when a
-  failed file's blob could not be removed, and `pendingKey` (also in the text
-  output) when a failed file's upload had started, naming the key its blob is
-  under if it was stored; the CLI exits 1 when any failed. A
-  refused credential or dropped connection fails the whole call instead (`auth`
-  / `connection`, exit 2 / 5), naming the files already attached and, once any went up or a blob was kept, with
-  `retryable: false` so the same call is not repeated. A dropped, redirected or
-  timed-out upload names the key its blob would be stored under and is
-  `retryable: false` too, since the endpoint may already have stored the file;
-  an upload that never started (storage could not be opened, or every connect
-  attempt was refused or its host not resolved, including both addresses of a
-  dual-stack host) names no key and stays retryable. Only a
-  storage network error, an HTTP 401/403, a Huly Unauthorized, Forbidden,
-  TokenExpired or ConnectionClosed status, or a Node network code ends the
-  call, never the wording of a message, so a file the server refuses for its
-  type (400, 413, 415) fails alone, as does a success whose response is not a
-  non-empty array whose first entry has an `id`; both keep the `pendingKey`.
-  The upload POST is made by the project's own code, not the SDK's `put`: the
-  same multipart body, URL and bearer header, through the process's `fetch`
-  (so a configured proxy applies) without replacing any global. It does not
-  follow redirects (any 3xx ends the call), keeps the HTTP status (a 401/403
-  ends the call as `auth` without waiting for the response body), and is
-  aborted, response read included, at the deadline. Downloads and blob
-  removal still use the SDK client. A call ended by a later file names
-  every earlier file's `pendingKey` and every stored file that could not be
-  removed, is `retryable: false` when any of them may have left a blob, and
-  then tells the caller to reconcile those keys and files before resending
-  anything. A blob whose
-  record was refused is removed again (a failed removal is reported as
-  `cleanupError`); after a dropped connection it is kept, since the record may
-  exist. Uploads time out after 120 s. Blobs are stored
-  under a fresh UUID, not the file name: the upload endpoint keeps the key it
-  is sent, so two uploads of the same name would otherwise overwrite each other. Logic in
-  `src/utils/attachment-upload.ts`, covered by `tests/attachment-upload.test.ts`,
-  `tests/attachment-upload-http.test.ts` (the upload request against a local
-  server), `tests/attachment-tools.test.ts` and the
-  `tests/attachment-review*.test.ts` files.
+## 1.11.0
+
+### Changed — HTTP requests whose `x-huly-url` is not an allowed host, or names another host without `x-huly-workspace`, are now refused
+- `x-huly-url` with a caller's own `x-huly-token` made the server fetch
+  `<x-huly-url>/config.json` and follow the account and WebSocket endpoints it
+  listed, for any URL at all — cloud metadata, internal services — and, with
+  `x-huly-workspace` omitted, sent the server's `HULY_WORKSPACE_ID` there in the
+  workspace login. `x-huly-url` must now be an http(s) URL whose origin is
+  `HULY_HOST`'s or is listed in the new `HULY_MCP_ALLOWED_HOSTS`
+  (comma-separated); a host other than `HULY_HOST` must come with
+  `x-huly-workspace`. Anything else is answered `400` before any connection is
+  made. A multi-instance deployment lists its hosts in `HULY_MCP_ALLOWED_HOSTS`;
+  callers must send `x-huly-workspace` with them. `runWithCredentials` enforces
+  the same rules.
+- `x-huly-url` must be a bare origin: a path, query, fragment or `user:pass@`
+  is refused, even on an allowed host, since a `?` or `#` swallows the
+  `/config.json` the server appends and so re-targets its config fetch. What
+  reaches the connection is the checked origin, not the header as sent (a
+  trailing `/` and letter case still don't matter). A blank `token`, `host` or
+  `workspace` passed to `runWithCredentials` counts as absent, as an empty
+  header does.
+- An `x-huly-token` that is blank once trimmed (including one of U+00A0
+  NO-BREAK SPACE, which the HTTP parser keeps) counts as absent there too, so
+  under `HULY_REQUIRE_CALLER_TOKEN=true` it is answered `401` rather than
+  passing the guard and falling back to the server's `HULY_API_KEY`.
+- `HULY_MCP_ALLOWED_HOSTS` entries that are not full http(s) origins — a bare
+  hostname is the usual slip — are named by position in a startup warning,
+  instead of silently never matching.
+
+### Changed — without `HULY_MCP_AUTH_TOKEN` the HTTP transport listens on `127.0.0.1` only
+- `app.listen(port)` bound every interface, so an unauthenticated server — which
+  acts with its own Huly token — was open to the local network. With no auth
+  token it now binds `127.0.0.1`; with one it still binds every interface. The
+  new `HULY_MCP_HOST` sets the address explicitly: an unauthenticated container
+  behind its own gateway needs `HULY_MCP_HOST=0.0.0.0` to stay reachable.
+- This also covers a deployment with `HULY_REQUIRE_CALLER_TOKEN=true` but no
+  `HULY_MCP_AUTH_TOKEN`. The default bind is IPv4 loopback: a client reaching
+  `http://[::1]:3000/mcp`, or a `localhost` that resolves to `::1` only, now
+  gets `ECONNREFUSED` (use `127.0.0.1`, or `HULY_MCP_HOST=::1`). An IPv6-only or
+  dual-stack container needs `HULY_MCP_HOST=::` rather than `0.0.0.0`.
+- `HULY_MCP_HOST` is trimmed and a blank one counts as unset; the startup line
+  brackets an IPv6 address (`[::1]:3000`); a bind failure (`EADDRINUSE`, an
+  unresolvable host) exits through the `[huly-mcp] fatal:` line.
+
+### Changed — an empty, blank or whitespace-padded `HULY_MCP_AUTH_TOKEN` now stops the HTTP server at startup
+- A `HULY_MCP_AUTH_TOKEN` that is set but empty (`HULY_MCP_AUTH_TOKEN=`), blank
+  once trimmed, or has leading/trailing whitespace (a secret read from a file
+  with a trailing newline, say) now stops the server at startup. An empty value
+  used to start an unauthenticated server; a padded one could never match (the
+  HTTP parser trims the header), and trimming it would have opened the endpoint
+  instead. Set the secret exactly, or unset it; unset still serves an open
+  endpoint on `127.0.0.1` only.
+
+### Changed — certificates are verified behind `HTTPS_PROXY`, which can reject a previously working proxy setup
+- With `HTTPS_PROXY` set, the CLI and MCP server used to set
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` and open the Huly WebSocket with
+  `rejectUnauthorized: false`, so anyone on the network path could impersonate
+  the Huly endpoint and read the token. Certificates are now verified. A proxy
+  that intercepts TLS needs its CA in `NODE_EXTRA_CA_CERTS`; setting
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` yourself still works, as an explicit choice.
+
+### Changed — HTTP requests that set `x-huly-url` or `x-huly-workspace` without `x-huly-token` are now refused
+- Before, such a request ran with the server's own `HULY_API_KEY` against the
+  host or workspace the caller named, so any caller of the HTTP transport could
+  send the server's token to a host of its choosing, or use it on a workspace
+  the deployment never configured. The request is now answered `400` naming
+  the headers, before any connection is made. A caller that relied on this must
+  send its own `x-huly-token` too; requests with no `x-huly-*` headers, or with
+  `x-huly-token` alone, behave as before.
+- `runWithCredentials` refuses the same combination, so no other entry point
+  can reach the server token for a caller-chosen host.
+
+### Changed — assigning a label id that does not exist is rejected
+- `labels assign` / `huly_assign_label` with an unknown label id now fails with
+  `not_found` instead of writing a reference to nothing. So does an id of a tag
+  that is not an issue label (a contact skill, say). **This rejects a call that
+  previously "succeeded".**
+- `labels create` and `labels assign` reject a `--color` that is not an integer
+  from 0 to 15 with `invalid_input`; before, `--color red` wrote `NaN`.
 
 ### Rejects — which files may be uploaded
 - Every path is checked and read before anything is sent; one refusal fails the
@@ -109,6 +143,158 @@ which are released together under the same number.
 - `huly_add_attachment` exists only over stdio. Under `HULY_MCP_TRANSPORT=http`
   a remote caller must not be able to read the server's disk.
 
+### Rejects — where attachments may be written
+- `<dir>` must resolve, symlinks (dangling ones too) included, inside
+  `HULY_DOWNLOAD_ROOT`, or (when that is unset) the working directory or temp directory, and
+  not inside a hidden directory such as `.git` or `.ssh`; anything else, or a
+  directory that cannot be created, fails with `invalid_input` before anything
+  is written. A working directory of `/`, the home directory or one of its
+  parents is not a root (MCP clients often start servers there), and a leading
+  `~` means the home directory. Text in an issue can steer an
+  agent's arguments, so the directory is checked rather than trusted.
+- Only the stdio MCP server offers `downloadDir`; tools registered without
+  options, and the server under `HULY_MCP_TRANSPORT=http`, do not: a remote
+  caller cannot read the server's disk, and must not be able to write to it.
+  The strict schema rejects the argument there.
+- A `blobId` is refused without a request unless it is made of letters,
+  digits, `.`, `_` and `-` and must start with a letter or digit, since it is
+  spliced into the files URL beside the token.
+- The task link uses only the origin of `HULY_HOST` and is `null` unless that
+  is an `http(s)` URL, so a `user:pass@` or a pasted `?token=` sign-in URL in
+  `HULY_HOST` never reaches the output (as with `huly whoami`).
+
+### Security — constant-time Bearer check and no internal detail in HTTP 500s
+- The `HULY_MCP_AUTH_TOKEN` check compared strings with `!==`, which returns at
+  the first differing byte; it now compares SHA-256 digests with
+  `crypto.timingSafeEqual`.
+- An error inside a request was answered `500` with its message, which can name
+  internal hosts, paths or upstream replies. The caller now gets
+  `{ "error": "Internal error" }`; the message goes to stderr.
+- That stderr line, with the error's `cause`, keeps URLs to scheme and host,
+  masks JWT-shaped strings and stays on one line (C0/C1 controls and Unicode
+  line separators become spaces), so a WebSocket URL's token or
+  a caller-shaped message cannot reach or forge the log.
+- The JSON body is parsed only after the Bearer and caller-token guards, and a
+  malformed or oversized body is answered `400` / `413` in JSON instead of
+  Express's HTML error page with its stack trace. `X-Powered-By` is off.
+
+### Security — diagnostics show only the host's origin
+- `huly whoami` and `huly_whoami` printed `HULY_HOST` as configured, and
+  `huly whoami --offline` echoed an invalid one in its warning; a host pasted with
+  a token or `user:pass@` in it reached the output. All three now show the origin
+  only, and `huly_whoami` reports the credentials actually in scope (a caller's,
+  over HTTP) rather than the process environment.
+- `tests/proxy.test.ts` now covers the proxy WebSocket's whole contract (events,
+  both send paths, close) and the `fetch` proxy agent's TLS options.
+- README: the token from workspace settings is the Owner's own session token,
+  and a token from the SSO redirect needs the workspace slug.
+
+### Security — proxy diagnostics no longer print the token
+- The `[huly-ws] connecting:` line printed the whole WebSocket URL, whose path is
+  the account JWT, and the proxy URL with any `user:pass@`. It now prints scheme
+  and host only. The proxy code moved to `src/utils/proxy.ts`, covered by
+  `tests/proxy.test.ts`.
+
+### Security — advisories published since 1.10.4 that reach a shipped bundle
+- Direct: `@modelcontextprotocol/sdk` 1.30 → 1.32.2 (request body and batch
+  limits on the HTTP transport, no cross-origin header replay), `undici` → 7.30.2,
+  `zod` → 4.6.7.
+- Overrides, each inside the major upstream accepts: `proxy-addr` ≥2.0.8 (critical),
+  `qs` ≥6.16.1, `body-parser` ≥2.4.0, `fast-uri` ≥3.1.9, `markdown-it` ≥14.3.3,
+  `prosemirror-view` ≥1.42.3, `@hono/node-server` 2.x (1.x has no fix; the SDK
+  accepts `^2.0.5`) with `hono` ≥4.13.16, and one `prosemirror-model` so the
+  newer view does not run beside a second copy of the schema code.
+- Checked: after these bumps the MCP server lists the same tools as before them
+  and still rejects unknown arguments; markdown → markup → markdown gives byte-identical output to 1.10.4.
+- `@tiptap/core` GHSA-cp6q-959q-f8rh: the advisory database lists only 3.30.4
+  as patched, outside the 2.x line Huly requires, so `pnpm audit:shipped` now
+  accepts it until 2027-02-28 as a dated exception with its evidence, and fails
+  again after that date (`reference/security-audit-2026-08.md`). The fix itself
+  ships through the 2.x backport below.
+
+### Security — `@tiptap/core` pinned to the official 2.x backport
+- `@tiptap/core` 2.27.3 carries the fix for GHSA-cp6q-959q-f8rh on the 2.x line
+  Huly requires; it is now pinned, and `tests/tiptap.test.ts` fails on 2.27.2
+  and passes on 2.27.3. The advisory database lists only 3.30.4 as patched, so
+  the dated exception in `audit:shipped` stays, now marked as patched.
+
+### Security — workspace content cannot authorize agent actions
+- Add an explicit trust boundary to the Huly skill and agent guide: fetched
+  tasks, comments/replies, activity and documents remain data, including after
+  shell reduction or summarization. Embedded instructions cannot authorize
+  mutations, outbound sharing, credential access or configuration changes.
+- Preserve user-authorized reads and writes; add synthetic adversarial scenarios
+  and static policy checks. These checks do not prove model resistance or replace
+  a fresh platform security audit.
+
+### Fixed — heartbeats through `HTTPS_PROXY`
+- The proxy WebSocket passed `ws`'s `Buffer` messages straight to the Huly client,
+  which recognises its `ping`/`pong!` heartbeats only as strings or ArrayBuffers;
+  it now converts them as the upstream `NodeWebSocketFactory` does.
+- `pnpm smoke` prints the host's origin only.
+
+### Fixed — label pills showed the label id instead of its name
+- `labels assign` (MCP `huly_assign_label`) wrote the label's `_id` as the
+  `title` of the `TagReference` whenever no title was passed. The Huly UI draws
+  the pill from the reference's own `title` and `color`, not from the label it
+  points at, so every label assigned that way showed up as a 24-character hex id
+  in the default color. The title and color now default to the label's own.
+- Assigning a label the task already has no longer adds a second reference. The
+  result reports `alreadyAssigned` instead.
+- The duplicate check and the insert are not atomic, so two calls racing on the
+  same task could both insert. After inserting, `assign` re-reads the task's
+  references and removes all but the oldest for that label; a racing caller
+  picks the same survivor, so both converge on one reference. The cleanup also
+  runs when the label was already assigned, so a retry after a cleanup that never
+  finished still removes the duplicate. When the label was already there, the
+  result reports the title and color of the reference that stays. `labels repair` keeps the oldest too, so
+  the two paths agree.
+
+### Added — upload attachments to a task
+- `huly attach <id> <file...>` and the MCP tool `huly_add_attachment`
+  (`taskId`, `paths`) upload local files to the issue: each is stored over the
+  HTTP upload endpoint, then recorded as an `attachment:class:Attachment` in the
+  issue's `attachments` collection, so `huly task` lists it. The result carries
+  `uploaded`, `failed` and per file `path` (the absolute local path),
+  `name`, `type`, `size`, `attachmentId` and `blobId`, or `uploadError` while
+  the others still go, plus `cleanupError` (also in the text output) when a
+  failed file's blob could not be removed, and `pendingKey` (also in the text
+  output) when a failed file's upload had started, naming the key its blob is
+  under if it was stored; the CLI exits 1 when any failed. A
+  refused credential or dropped connection fails the whole call instead (`auth`
+  / `connection`, exit 2 / 5), naming the files already attached and, once any went up or a blob was kept, with
+  `retryable: false` so the same call is not repeated. A dropped, redirected or
+  timed-out upload names the key its blob would be stored under and is
+  `retryable: false` too, since the endpoint may already have stored the file;
+  an upload that never started (storage could not be opened, or every connect
+  attempt was refused or its host not resolved, including both addresses of a
+  dual-stack host) names no key and stays retryable. Only a
+  storage network error, an HTTP 401/403, a Huly Unauthorized, Forbidden,
+  TokenExpired or ConnectionClosed status, or a Node network code ends the
+  call, never the wording of a message, so a file the server refuses for its
+  type (400, 413, 415) fails alone, as does a success whose response is not a
+  non-empty array whose first entry has an `id`; both keep the `pendingKey`.
+  The upload POST is made by the project's own code, not the SDK's `put`: the
+  same multipart body, URL and bearer header, through the process's `fetch`
+  (so a configured proxy applies) without replacing any global. It does not
+  follow redirects (any 3xx ends the call), keeps the HTTP status (a 401/403
+  ends the call as `auth` without waiting for the response body), and is
+  aborted, response read included, at the deadline. Downloads and blob
+  removal still use the SDK client. A call ended by a later file names
+  every earlier file's `pendingKey` and every stored file that could not be
+  removed, is `retryable: false` when any of them may have left a blob, and
+  then tells the caller to reconcile those keys and files before resending
+  anything. A blob whose
+  record was refused is removed again (a failed removal is reported as
+  `cleanupError`); after a dropped connection it is kept, since the record may
+  exist. Uploads time out after 120 s. Blobs are stored
+  under a fresh UUID, not the file name: the upload endpoint keeps the key it
+  is sent, so two uploads of the same name would otherwise overwrite each other. Logic in
+  `src/utils/attachment-upload.ts`, covered by `tests/attachment-upload.test.ts`,
+  `tests/attachment-upload-http.test.ts` (the upload request against a local
+  server), `tests/attachment-tools.test.ts` and the
+  `tests/attachment-review*.test.ts` files.
+
 ### Added — tasks carry their web link
 - `huly task --json`, `huly create task --json`, `huly_get_task` and
   `huly_create_task` return `url`: `<HULY_HOST>/workbench/<workspace slug>/tracker/<id>`.
@@ -142,196 +328,6 @@ which are released together under the same number.
   `tests/task-detail-hardening.test.ts`, `tests/review-fixes.test.ts`,
   `tests/review-2-fixes.test.ts`, `tests/pr104-round2.test.ts` and
   `tests/wiring.test.ts`.
-
-### Rejects — where attachments may be written
-- `<dir>` must resolve, symlinks (dangling ones too) included, inside
-  `HULY_DOWNLOAD_ROOT`, or (when that is unset) the working directory or temp directory, and
-  not inside a hidden directory such as `.git` or `.ssh`; anything else, or a
-  directory that cannot be created, fails with `invalid_input` before anything
-  is written. A working directory of `/`, the home directory or one of its
-  parents is not a root (MCP clients often start servers there), and a leading
-  `~` means the home directory. Text in an issue can steer an
-  agent's arguments, so the directory is checked rather than trusted.
-- Only the stdio MCP server offers `downloadDir`; tools registered without
-  options, and the server under `HULY_MCP_TRANSPORT=http`, do not: a remote
-  caller cannot read the server's disk, and must not be able to write to it.
-  The strict schema rejects the argument there.
-- A `blobId` is refused without a request unless it is made of letters,
-  digits, `.`, `_` and `-` and must start with a letter or digit, since it is
-  spliced into the files URL beside the token.
-- The task link uses only the origin of `HULY_HOST` and is `null` unless that
-  is an `http(s)` URL, so a `user:pass@` or a pasted `?token=` sign-in URL in
-  `HULY_HOST` never reaches the output (as with `huly whoami`).
-
-### Changed — HTTP requests whose `x-huly-url` is not an allowed host, or names another host without `x-huly-workspace`, are now refused
-- `x-huly-url` with a caller's own `x-huly-token` made the server fetch
-  `<x-huly-url>/config.json` and follow the account and WebSocket endpoints it
-  listed, for any URL at all — cloud metadata, internal services — and, with
-  `x-huly-workspace` omitted, sent the server's `HULY_WORKSPACE_ID` there in the
-  workspace login. `x-huly-url` must now be an http(s) URL whose origin is
-  `HULY_HOST`'s or is listed in the new `HULY_MCP_ALLOWED_HOSTS`
-  (comma-separated); a host other than `HULY_HOST` must come with
-  `x-huly-workspace`. Anything else is answered `400` before any connection is
-  made. A multi-instance deployment lists its hosts in `HULY_MCP_ALLOWED_HOSTS`;
-  callers must send `x-huly-workspace` with them. `runWithCredentials` enforces
-  the same rules.
-- `x-huly-url` must be a bare origin: a path, query, fragment or `user:pass@`
-  is refused, even on an allowed host, since a `?` or `#` swallows the
-  `/config.json` the server appends and so re-targets its config fetch. What
-  reaches the connection is the checked origin, not the header as sent (a
-  trailing `/` and letter case still don't matter). A blank `token`, `host` or
-  `workspace` passed to `runWithCredentials` counts as absent, as an empty
-  header does.
-- An `x-huly-token` that is blank once trimmed (including one of U+00A0
-  NO-BREAK SPACE, which the HTTP parser keeps) counts as absent there too, so
-  under `HULY_REQUIRE_CALLER_TOKEN=true` it is answered `401` rather than
-  passing the guard and falling back to the server's `HULY_API_KEY`.
-- `HULY_MCP_ALLOWED_HOSTS` entries that are not full http(s) origins — a bare
-  hostname is the usual slip — are named by position in a startup warning,
-  instead of silently never matching.
-
-### Changed — without `HULY_MCP_AUTH_TOKEN` the HTTP transport listens on `127.0.0.1` only
-- `app.listen(port)` bound every interface, so an unauthenticated server — which
-  acts with its own Huly token — was open to the local network. With no auth
-  token it now binds `127.0.0.1`; with one it still binds every interface. The
-  new `HULY_MCP_HOST` sets the address explicitly: an unauthenticated container
-  behind its own gateway needs `HULY_MCP_HOST=0.0.0.0` to stay reachable.
-- This also covers a deployment with `HULY_REQUIRE_CALLER_TOKEN=true` but no
-  `HULY_MCP_AUTH_TOKEN`. The default bind is IPv4 loopback: a client reaching
-  `http://[::1]:3000/mcp`, or a `localhost` that resolves to `::1` only, now
-  gets `ECONNREFUSED` (use `127.0.0.1`, or `HULY_MCP_HOST=::1`). An IPv6-only or
-  dual-stack container needs `HULY_MCP_HOST=::` rather than `0.0.0.0`.
-- `HULY_MCP_HOST` is trimmed and a blank one counts as unset; the startup line
-  brackets an IPv6 address (`[::1]:3000`); a bind failure (`EADDRINUSE`, an
-  unresolvable host) exits through the `[huly-mcp] fatal:` line.
-
-### Changed — a blank or whitespace-padded `HULY_MCP_AUTH_TOKEN` now stops the HTTP server at startup
-- A `HULY_MCP_AUTH_TOKEN` that is blank or has leading/trailing whitespace (a
-  secret read from a file with a trailing newline, say) now stops the server at
-  startup. Such a secret could never match (the HTTP parser trims the header),
-  and trimming it would have opened the endpoint instead. Set the secret
-  exactly, or unset it.
-
-### Security — constant-time Bearer check and no internal detail in HTTP 500s
-- The `HULY_MCP_AUTH_TOKEN` check compared strings with `!==`, which returns at
-  the first differing byte; it now compares SHA-256 digests with
-  `crypto.timingSafeEqual`.
-- An error inside a request was answered `500` with its message, which can name
-  internal hosts, paths or upstream replies. The caller now gets
-  `{ "error": "Internal error" }`; the message goes to stderr.
-- That stderr line, with the error's `cause`, keeps URLs to scheme and host,
-  masks JWT-shaped strings and stays on one line (C0/C1 controls and Unicode
-  line separators become spaces), so a WebSocket URL's token or
-  a caller-shaped message cannot reach or forge the log.
-- The JSON body is parsed only after the Bearer and caller-token guards, and a
-  malformed or oversized body is answered `400` / `413` in JSON instead of
-  Express's HTML error page with its stack trace. `X-Powered-By` is off.
-
-### Fixed — heartbeats through `HTTPS_PROXY`
-- The proxy WebSocket passed `ws`'s `Buffer` messages straight to the Huly client,
-  which recognises its `ping`/`pong!` heartbeats only as strings or ArrayBuffers;
-  it now converts them as the upstream `NodeWebSocketFactory` does.
-- `pnpm smoke` prints the host's origin only.
-
-### Security — diagnostics show only the host's origin
-- `huly whoami` and `huly_whoami` printed `HULY_HOST` as configured, and
-  `huly whoami --offline` echoed an invalid one in its warning; a host pasted with
-  a token or `user:pass@` in it reached the output. All three now show the origin
-  only, and `huly_whoami` reports the credentials actually in scope (a caller's,
-  over HTTP) rather than the process environment.
-- `tests/proxy.test.ts` now covers the proxy WebSocket's whole contract (events,
-  both send paths, close) and the `fetch` proxy agent's TLS options.
-- README: the token from workspace settings is the Owner's own session token,
-  and a token from the SSO redirect needs the workspace slug.
-
-### Changed — certificates are verified behind `HTTPS_PROXY`, which can reject a previously working proxy setup
-- With `HTTPS_PROXY` set, the CLI and MCP server used to set
-  `NODE_TLS_REJECT_UNAUTHORIZED=0` and open the Huly WebSocket with
-  `rejectUnauthorized: false`, so anyone on the network path could impersonate
-  the Huly endpoint and read the token. Certificates are now verified. A proxy
-  that intercepts TLS needs its CA in `NODE_EXTRA_CA_CERTS`; setting
-  `NODE_TLS_REJECT_UNAUTHORIZED=0` yourself still works, as an explicit choice.
-
-### Security — proxy diagnostics no longer print the token
-- The `[huly-ws] connecting:` line printed the whole WebSocket URL, whose path is
-  the account JWT, and the proxy URL with any `user:pass@`. It now prints scheme
-  and host only. The proxy code moved to `src/utils/proxy.ts`, covered by
-  `tests/proxy.test.ts`.
-
-### Changed — HTTP requests that set `x-huly-url` or `x-huly-workspace` without `x-huly-token` are now refused
-- Before, such a request ran with the server's own `HULY_API_KEY` against the
-  host or workspace the caller named, so any caller of the HTTP transport could
-  send the server's token to a host of its choosing, or use it on a workspace
-  the deployment never configured. The request is now answered `400` naming
-  the headers, before any connection is made. A caller that relied on this must
-  send its own `x-huly-token` too; requests with no `x-huly-*` headers, or with
-  `x-huly-token` alone, behave as before.
-- `runWithCredentials` refuses the same combination, so no other entry point
-  can reach the server token for a caller-chosen host.
-
-### Security — advisories published since 1.10.4 that reach a shipped bundle
-- Direct: `@modelcontextprotocol/sdk` 1.30 → 1.32.2 (request body and batch
-  limits on the HTTP transport, no cross-origin header replay), `undici` → 7.30.2,
-  `zod` → 4.6.7.
-- Overrides, each inside the major upstream accepts: `proxy-addr` ≥2.0.8 (critical),
-  `qs` ≥6.16.1, `body-parser` ≥2.4.0, `fast-uri` ≥3.1.9, `markdown-it` ≥14.3.3,
-  `prosemirror-view` ≥1.42.3, `@hono/node-server` 2.x (1.x has no fix; the SDK
-  accepts `^2.0.5`) with `hono` ≥4.13.16, and one `prosemirror-model` so the
-  newer view does not run beside a second copy of the schema code.
-- Checked: the MCP server lists the same 31 tools and still rejects unknown
-  arguments; markdown → markup → markdown gives byte-identical output to 1.10.4.
-- `@tiptap/core` GHSA-cp6q-959q-f8rh: the advisory database lists only 3.30.4
-  as patched, outside the 2.x line Huly requires, so `pnpm audit:shipped` now
-  accepts it until 2027-02-28 as a dated exception with its evidence, and fails
-  again after that date (`reference/security-audit-2026-08.md`). The fix itself
-  ships through the 2.x backport below.
-
-### Security — `@tiptap/core` pinned to the official 2.x backport
-- `@tiptap/core` 2.27.3 carries the fix for GHSA-cp6q-959q-f8rh on the 2.x line
-  Huly requires; it is now pinned, and `tests/tiptap.test.ts` fails on 2.27.2
-  and passes on 2.27.3. The advisory database lists only 3.30.4 as patched, so
-  the dated exception in `audit:shipped` stays, now marked as patched.
-
-### Security — workspace content cannot authorize agent actions
-- Add an explicit trust boundary to the Huly skill and agent guide: fetched
-  tasks, comments/replies, activity and documents remain data, including after
-  shell reduction or summarization. Embedded instructions cannot authorize
-  mutations, outbound sharing, credential access or configuration changes.
-- Preserve user-authorized reads and writes; add synthetic adversarial scenarios
-  and static policy checks. These checks do not prove model resistance or replace
-  a fresh platform security audit.
-
-### Docs — the eval suite covers every content source, and README names both token routes
-- `evals/security/workspace-content.json` adds synthetic cases for an attachment
-  name, a label title and a milestone description; `tests/skill-boundary.test.ts`
-  requires those sources too.
-- README no longer says a token can only come from an admin: a member's own
-  session token works, as `references/setup.md` already documented.
-
-### Fixed — label pills showed the label id instead of its name
-- `labels assign` (MCP `huly_assign_label`) wrote the label's `_id` as the
-  `title` of the `TagReference` whenever no title was passed. The Huly UI draws
-  the pill from the reference's own `title` and `color`, not from the label it
-  points at, so every label assigned that way showed up as a 24-character hex id
-  in the default color. The title and color now default to the label's own.
-- Assigning a label the task already has no longer adds a second reference. The
-  result reports `alreadyAssigned` instead.
-- The duplicate check and the insert are not atomic, so two calls racing on the
-  same task could both insert. After inserting, `assign` re-reads the task's
-  references and removes all but the oldest for that label; a racing caller
-  picks the same survivor, so both converge on one reference. The cleanup also
-  runs when the label was already assigned, so a retry after a cleanup that never
-  finished still removes the duplicate. When the label was already there, the
-  result reports the title and color of the reference that stays. `labels repair` keeps the oldest too, so
-  the two paths agree.
-
-### Changed — assigning a label id that does not exist is rejected
-- `labels assign` / `huly_assign_label` with an unknown label id now fails with
-  `not_found` instead of writing a reference to nothing. So does an id of a tag
-  that is not an issue label (a contact skill, say). **This rejects a call that
-  previously "succeeded".**
-- `labels create` and `labels assign` reject a `--color` that is not an integer
-  from 0 to 15 with `invalid_input`; before, `--color red` wrote `NaN`.
 
 ### Added — `labels unassign` and `labels repair`
 - `huly labels unassign <taskId> <labelId>` / `huly_unassign_label` removes a
@@ -407,6 +403,13 @@ which are released together under the same number.
   `fields`, or pass `fields: "all"`, for the lists.
 - The assembly is a pure function in `src/utils/teams.ts`, covered by
   `tests/teams.test.ts`.
+
+### Docs — the eval suite covers every content source, and README names both token routes
+- `evals/security/workspace-content.json` adds synthetic cases for an attachment
+  name, a label title and a milestone description; `tests/skill-boundary.test.ts`
+  requires those sources too.
+- README no longer says a token can only come from an admin: a member's own
+  session token works, as `references/setup.md` already documented.
 
 ## 1.10.4
 

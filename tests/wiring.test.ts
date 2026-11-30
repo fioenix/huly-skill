@@ -81,9 +81,11 @@ test('TC-11.4 the built MCP server offers downloadDir over stdio but not over HT
     assert.equal(hasDownloadDir(stdioList), true, 'stdio offers downloadDir');
 
     const port = await freePort();
+    // Unset, not '': a set-but-empty HULY_MCP_AUTH_TOKEN now stops startup.
+    const { HULY_MCP_AUTH_TOKEN: _authToken, ...env } = process.env;
     const child = spawn(process.execPath, [bin], {
         cwd: ROOT,
-        env: { ...process.env, HULY_MCP_TRANSPORT: 'http', PORT: String(port), HULY_MCP_AUTH_TOKEN: '' },
+        env: { ...env, HULY_MCP_TRANSPORT: 'http', PORT: String(port) },
         stdio: ['ignore', 'ignore', 'pipe'],
     });
     try {
