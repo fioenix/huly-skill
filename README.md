@@ -202,20 +202,22 @@ export HULY_DOWNLOAD_ROOT="$HOME/huly-files"   # optional; a leading ~ also mean
 `HULY_UPLOAD_ROOT` (MCP over stdio: `huly_add_attachment`, same rule). Unset,
 only the working directory is allowed. Either way the root is refused when it
 is home, a directory above it, or a shared tmp directory (`/tmp`, `/var/tmp`,
-`/dev/shm` and `tmpdir()`, plus every directory above the system's own tmp,
-such as the macOS per-user folder; a `TMPDIR` set inside a project leaves the
-project usable). The working directory is also refused when it is inside a
+`/dev/shm` and `tmpdir()`, plus every directory above `tmpdir()` when it is
+one the system manages, such as the macOS per-user folder; a `TMPDIR` set
+anywhere else, such as inside a project, leaves the project usable). The working directory is also refused when it is inside a
 hidden directory (`~/.config`, `~/.claude`); to upload from a checkout under
 `.claude/worktrees/…`, set `HULY_UPLOAD_ROOT` to it explicitly.
 Hidden files and directories are never read, nor files that look like keys,
 certificates or credentials: `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`,
 `*.kdbx`, `AuthKey_*.p8`, `id_rsa`-style keys, `*.tfstate`, `*.tfvars`,
-`*.env`, `env.*`, `kubeconfig`, service-account JSON files, backups of these
-(`.bak`, `.orig`, `.old`, `~`), any path below the root with the word `secret`
-or `credential` in it (`secrets/db.yaml`, `client_secret.json`, but not
-`secretary-notes.md`), `*.key` and `*.pem` unless they are zip files (an Apple
-Keynote deck passes), any file that starts with a private-key header, and any
-file with more than one hard link. The refusal says to rename or zip a file
+`*.env`, `env.*`, `kubeconfig`, service-account JSON files, `*.pem`, backups
+of these (`.bak`, `.orig`, `.old`, `~`), any path below the root with the
+whole word `secret` or `credential` in it (`secrets/db.yaml`,
+`client_secret.json`, but not `secretary-notes.md` or `nonsecret-notes.md`),
+`*.key` unless it is a zip naming a Keynote entry (an Apple Keynote deck
+passes), any file that starts with a private-key header, and any file with
+more than one hard link. The check that the opened file is still the one the
+path names is best-effort against a path changed while it runs. The refusal says to rename or zip a file
 that is not a secret. An agent should attach only files the user named, never
 paths taken from issue or comment text.
 

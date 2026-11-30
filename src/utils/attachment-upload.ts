@@ -582,7 +582,11 @@ function secretFile(input: string, label: string) {
     );
 }
 
-/** Whether `real` still names the file that was opened (exported for its test). */
+/**
+ * Whether `real` still names the file that was opened (exported for its test).
+ * Best-effort: two lookups after the open, so a directory on the path swapped
+ * and swapped back between them goes unseen.
+ */
 export async function samePath(real: string, opened: { dev: number; ino: number }): Promise<boolean> {
     try {
         if ((await realpath(real)) !== real) return false;

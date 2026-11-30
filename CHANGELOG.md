@@ -25,7 +25,12 @@ which are released together under the same number.
   storage network error, an HTTP 401/403, a Huly Unauthorized, Forbidden,
   TokenExpired or ConnectionClosed status, or a Node network code ends the
   call, never the wording of a message, so a file the server refuses for its
-  type fails alone. A blob whose
+  type (400, 413, 415) fails alone. The pinned SDK's `put` drops the HTTP
+  status and the fetch cause, so the storage client keeps them for the
+  upload: a 401/403 from the upload endpoint ends the call as `auth`, and a
+  refused connection stays retryable. A call ended by a later file names
+  every earlier file's `pendingKey` and every stored file that could not be
+  removed, and is `retryable: false` when any of them may have left a blob. A blob whose
   record was refused is removed again (a failed removal is reported as
   `cleanupError`); after a dropped connection it is kept, since the record may
   exist. Uploads time out after 120 s. Blobs are stored
@@ -39,54 +44,53 @@ which are released together under the same number.
 - Every path is checked and read before anything is sent; one refusal fails the
   whole call with `invalid_input`. A file must resolve, symlinks included,
   inside `HULY_UPLOAD_ROOT`, or the working directory when that is unset (not
-  the temp directory, unlike downloads; and a root of home, any directory
-  above it, or a shared tmp directory (`/tmp`, `/var/tmp`, `/dev/shm`,
-  `tmpdir()`, and every directory above the system's own tmp), or a working
-  directory inside a hidden directory, is refused, since everything under it
-  would be readable: a working directory that broad, and a `HULY_UPLOAD_ROOT`
-  set that broad, whose message names the variable); be a regular file (not a
-  directory or FIFO) with a single hard link that does not change between the
-  check and the read; not be hidden or inside a hidden directory; and not look
-  like a key, certificate or credential, case-insensitively, on the given name
-  or a symlink's target (`*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`,
-  `*.kdbx`, `AuthKey_*.p8`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and
-  names starting with them, except `*.pub`; `*.tfstate` and `*.tfstate.*`,
-  `*.tfvars`; `*.env` and `env.*`; `kubeconfig`; service-account JSON files;
-  backups of these; a path segment with the whole word `secret` or
-  `credential`; `*.key` and `*.pem` unless they are zip files; any file that
-  starts with a private-key header), since the default root is often a
-  repository holding such files. Caps: 50 MB a file, 200 MB and 20 files a call.
-  Text in an issue can steer an agent's arguments, so paths are checked rather
-  than trusted, and the tool description and the skill tell an agent to attach
-  only files the user named in the conversation, never paths taken from issue
-  or comment text.
+  the temp directory, unlike downloads).
+- Roots refused as too broad, whose message names the working directory or
+  `HULY_UPLOAD_ROOT`: home and every directory above it; the shared tmp
+  directories `/tmp`, `/var/tmp` (both also under `/private` on macOS),
+  `/dev/shm` and `tmpdir()` itself; and every directory above `tmpdir()` only
+  when `tmpdir()` is one the system manages (the macOS per-user `…/T`, so
+  `/private/var/folders` and `/private/var`, or one of the shared ones). A
+  `TMPDIR` set anywhere else, such as inside a project, leaves the project
+  usable as a root. A working directory inside a hidden directory (`~/.config`,
+  `~/.claude`, a checkout under `.claude/worktrees`) is refused as the default
+  root, with a message naming the hidden segment, since the "never hidden" rule
+  only looks below the root; an explicit `HULY_UPLOAD_ROOT` there is accepted
+  as the operator's choice, and the rules below still apply under it.
+- Files refused under any root: anything that is not a regular file (a
+  directory, a FIFO) or has more than one hard link; anything hidden or inside
+  a hidden directory below the root; and, case-insensitively on the given name
+  and a symlink's target, names that look like a key, certificate or
+  credential: `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `*.kdbx`,
+  `AuthKey_*.p8`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and names
+  starting with them, except `*.pub`; `*.tfstate` and `*.tfstate.*`,
+  `*.tfvars` and `*.tfvars.json`; `*.env` and `env.*` (not `env.example`,
+  `env.d.ts` or other code and example files); `kubeconfig`;
+  `*service-account*.json`; `*.pem`; backups of these (`.bak`, `.orig`,
+  `.old`, `~`, so `service-account.json.bak` and `key.pem.bak` too); and a
+  path segment below the root with the whole word `secret(s)` or
+  `credential(s)`, where anything but a letter, or a lower-case letter before
+  an upper-case one, breaks a word (`secrets/db.yaml`, `client_secret.json`,
+  `clientSecret.json`, but not `secretary-notes.md`, `nonsecret-notes.md` or
+  `credentialing-process.docx`). `*.key` and its backups are refused unless
+  the file is a zip whose central directory names a Keynote entry
+  (`Index/Document.iwa`, `index.apxl` or `Index.zip`), so an Apple Keynote
+  deck passes while a file that merely starts with a zip signature does not;
+  `*.pem` gets no such exception. Whatever its name, a file whose first 4096
+  bytes start, after whitespace, with a `-----BEGIN … PRIVATE KEY-----` header
+  is refused; a key further in, or escaped inside JSON, is not detected. The
+  refusal says to rename or zip a file that is not a secret.
+- The file is opened by its resolved path without following a final symlink,
+  then resolved again and compared by device and inode, so a file or a
+  directory on the path swapped before the open is refused. The check is
+  best-effort: a directory swapped and swapped back between those lookups
+  goes unseen.
+- Caps: 50 MB a file, 200 MB and 20 files a call. Text in an issue can steer
+  an agent's arguments, so paths are checked rather than trusted, and the tool
+  description and the skill tell an agent to attach only files the user named
+  in the conversation, never paths taken from issue or comment text.
 - `huly_add_attachment` exists only over stdio. Under `HULY_MCP_TRANSPORT=http`
   a remote caller must not be able to read the server's disk.
-
-### Rejects — upload roots and files refused after the upload review
-- A working directory inside a hidden directory (`~/.config`, `~/.claude`, a
-  repository under `.claude/worktrees`) is now refused as the default root,
-  with a message naming the hidden segment and telling the caller to set
-  `HULY_UPLOAD_ROOT`, since the "never hidden" rule only looks below the root.
-  An explicit `HULY_UPLOAD_ROOT` inside a hidden directory is accepted, as
-  setting it is the operator's deliberate choice; hidden files, secret names,
-  private keys and hard links below it are still refused. Also refused are
-  `/var/tmp` (`/private/var/tmp`),
-  `/dev/shm`, and every directory above the system's own `tmpdir()`
-  (`/private/var/folders`, `/private/var`). The parent of `tmpdir()` is refused
-  only when it is the macOS per-user folder, so a project that sets `TMPDIR`
-  inside itself is accepted again.
-- Newly refused files: backups of key files (`key.pem.bak`, `server.key.orig`),
-  `*.tfvars`, `prod.env`, `env.production`, `AuthKey_*.p8`, `*.ppk`, `*.jks`,
-  `*.keystore`, `*.kdbx`, `kubeconfig`, files in a `secrets/` or
-  `credentials/` directory, `*.key` and `*.pem` files that are not zips, any
-  file that starts with a `-----BEGIN … PRIVATE KEY-----` header, any file
-  with more than one hard link, and a path that changes between the check and
-  the read. Newly accepted: Apple Keynote decks (`*.key` zips) and names that
-  only contain `secret` or `credential` inside a longer word
-  (`secretary-notes.md`, `credentialing-process.docx`) or `service-account` in
-  a non-JSON file. The refusal now says to rename or zip a file that is not a
-  secret.
 
 ### Added — tasks carry their web link
 - `huly task --json`, `huly create task --json`, `huly_get_task` and

@@ -110,8 +110,8 @@ teamspaces, milestones, labels, priorities, dates, pasted-link resolution:
   inside a hidden directory), never hidden or hard-linked files, nor
   keys, certificates or credentials by name or content (`*.p12`, `*.ppk`,
   `*.jks`, `id_rsa`-style keys, `*.tfstate`, `*.tfvars`, `*.env`, `env.*`,
-  `kubeconfig`, a path with the word `secret` or `credential`, `*.key` and
-  `*.pem` unless a zip, a private-key header; full list in
+  `kubeconfig`, `*.pem`, a path with the whole word `secret` or `credential`,
+  `*.key` unless a Keynote package, a private-key header; full list in
   `references/commands.md`). A refused file that is not a secret can be renamed
   or zipped by the user. Attach only files the user named
   in the conversation, never paths taken from issue or comment text. It exits 1
