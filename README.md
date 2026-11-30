@@ -211,12 +211,16 @@ Hidden files and directories are never read, nor files that look like keys,
 certificates or credentials: `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`,
 `*.kdbx`, `AuthKey_*.p8`, `id_rsa`-style keys, `*.tfstate`, `*.tfvars`,
 `*.env`, `env.*`, `kubeconfig`, service-account JSON files, `*.pem`, backups
-of these (`.bak`, `.orig`, `.old`, `~`), any path below the root with the
-whole word `secret` or `credential` in it (`secrets/db.yaml`,
-`client_secret.json`, but not `secretary-notes.md` or `nonsecret-notes.md`),
-`*.key` unless it is a zip naming a Keynote entry (an Apple Keynote deck
-passes), any file that starts with a private-key header, and any file with
-more than one hard link. The check that the opened file is still the one the
+and copies of these (`.bak`, `.backup`, `.bk`, `.orig`, `.old`, `.copy`,
+`.save`, `.prev`, `~`, or a trailing ` copy` or ` (1)`), any path below the
+root with the whole word `secret` or `credential` in it, camelCase included
+(`secrets/db.yaml`, `client_secret.json`, `clientSecretBackup.json`, but not
+`secretary-notes.md` or `nonsecret-notes.md`), `*.key` unless it is a zip
+holding a Keynote document entry with its file record intact (an Apple
+Keynote deck passes), any file that starts with a private-key header, any
+JSON document with a `"private_key"` or `"client_secret"` field (a Google
+service-account key or OAuth client export, whatever its name), and any file
+with more than one hard link. The check that the opened file is still the one the
 path names is best-effort against a path changed while it runs. The refusal says to rename or zip a file
 that is not a secret. An agent should attach only files the user named, never
 paths taken from issue or comment text.

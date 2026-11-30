@@ -102,17 +102,25 @@ on the given name and on a symlink's target: `*.p12`, `*.pfx`, `*.ppk`,
 `*.tfstate` and `*.tfstate.*`, `*.tfvars` and `*.tfvars.json`; `*.env` and
 `env.*` (`prod.env`, `env.production`; not `env.example`, `env.d.ts` or other
 code and example files); `kubeconfig`; `*service-account*.json` /
-`*service_account*.json`; `*.pem`; a backup of any of these (`.bak`, `.orig`,
-`.old`, `~`, so `service-account.json.bak` too); any path segment below the
+`*service_account*.json`; `*.pem`; a backup or copy of any of these (a `.bak`,
+`.backup`, `.bk`, `.orig`, `.old`, `.copy`, `.save`, `.prev` or `~` suffix, or
+a trailing ` copy`, ` copy 2` or ` (1)` marker, so `service-account.json.backup`
+and `key.pem copy` too); any path segment below the
 root with the whole word `secret(s)` or `credential(s)`, where anything but a
-letter, or a lower-case letter before an upper-case one, breaks a word
-(`secrets/db.yaml`, `client_secret.json`, `my secret.txt`, `clientSecret.json`,
-`credentials.json`, but not `secretary-notes.md`, `nonsecret-notes.md` or
+letter, or a lower-case letter next to an upper-case one on either side,
+breaks a word (`secrets/db.yaml`, `client_secret.json`, `my secret.txt`,
+`clientSecret.json`, `clientSecretBackup.json`, `credentials.json`, but not
+`secretary-notes.md`, `nonsecret-notes.md`, `secretaryNotes.md` or
 `credentialing-process.docx`); `*.key` (and its backups) unless the file is a
 zip whose central directory names a Keynote entry (`Index/Document.iwa`,
-`index.apxl` or `Index.zip`), so an Apple Keynote deck passes and a bare zip
-signature does not; and, whatever its name, a file whose first 4096 bytes
-start, after any whitespace, with a `-----BEGIN … PRIVATE KEY-----` header.
+`index.apxl` or `Index.zip`) that is a file, not a directory, with its local
+file header at the recorded offset naming the same entry, so an Apple Keynote
+deck passes and a bare zip signature, or an archive whose directory only
+claims such an entry, does not; and, whatever its name, a file whose first
+4096 bytes start, after any whitespace, with a `-----BEGIN … PRIVATE KEY-----`
+header, or a JSON document (opening with `{` or `[`) with a `"private_key"` or
+`"client_secret"` field in its first MiB (a Google service-account key or
+OAuth client export).
 The refusal says to rename or zip a file that is not a secret. The file is
 opened by its resolved path without following a final symlink, and then
 resolved again and compared by device and inode, so a file or directory on
@@ -130,16 +138,24 @@ prints it too. When a file failed after its upload had started, the entry adds
 credential or a dropped connection instead fails the whole call with `auth` or
 `connection` (exit 2 or 5), and its message names the files already attached,
 every earlier file's `pendingKey` and every stored file that could not be
-removed; once any went up, any of those may have left a blob, a blob was kept
-because its record may already exist, or an upload was dropped or timed out
-while its blob may still land under the key the message names, the error is
-`retryable: false`, so resend only the others. An upload that never started
-(storage could not be opened, or the connection was refused or its host not
-resolved) names no key and stays retryable unless an earlier file left a
-blob. Only a storage network error, an HTTP 401/403 from the upload endpoint
-(its status is kept although the SDK drops it) or a closed Huly connection
-ends the call; a file the server refuses for another reason (its type, say,
-with 400, 413 or 415) fails alone.
+removed. Once any went up, any of those may have left a blob, a blob was kept
+because its record may already exist, or an upload was dropped, redirected or
+timed out while its blob may have been stored under the key the message
+names, the error is `retryable: false`. When it names a pending key or a
+stored file, reconcile those first (check whether each was stored, then
+attach or remove it), as the message says, before resending anything;
+otherwise resend only the files not attached. An upload that never started
+(storage could not be opened, or every connect attempt was refused or its
+host not resolved, both addresses of a dual-stack host included) names no key
+and stays retryable unless an earlier file left a blob. The upload request is
+the project's own (same body, URL and token as the SDK's `put`, through the
+process's `fetch`, so a configured proxy applies): it does not follow
+redirects, keeps the HTTP status, and is aborted at the 120 s deadline,
+response included. Only a storage network error, a redirect, an HTTP 401/403
+from the upload endpoint or a closed Huly connection ends the call; a file
+the server refuses for another reason (its type, say, with 400, 413 or 415),
+or whose success response is not a non-empty array whose first entry has an
+`id`, fails alone with its `pendingKey`.
 
 ```bash
 

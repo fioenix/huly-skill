@@ -17,28 +17,37 @@ which are released together under the same number.
   under if it was stored; the CLI exits 1 when any failed. A
   refused credential or dropped connection fails the whole call instead (`auth`
   / `connection`, exit 2 / 5), naming the files already attached and, once any went up or a blob was kept, with
-  `retryable: false` so the same call is not repeated. A dropped or timed-out
-  upload names the key its blob would be stored under and is `retryable: false`
-  too, since the upload keeps running and the blob may still land; an upload
-  that never started (storage could not be opened, or the connection was
-  refused or its host not resolved) names no key and stays retryable. Only a
+  `retryable: false` so the same call is not repeated. A dropped, redirected or
+  timed-out upload names the key its blob would be stored under and is
+  `retryable: false` too, since the endpoint may already have stored the file;
+  an upload that never started (storage could not be opened, or every connect
+  attempt was refused or its host not resolved, including both addresses of a
+  dual-stack host) names no key and stays retryable. Only a
   storage network error, an HTTP 401/403, a Huly Unauthorized, Forbidden,
   TokenExpired or ConnectionClosed status, or a Node network code ends the
   call, never the wording of a message, so a file the server refuses for its
-  type (400, 413, 415) fails alone. The pinned SDK's `put` drops the HTTP
-  status and the fetch cause, so the storage client keeps them for the
-  upload: a 401/403 from the upload endpoint ends the call as `auth`, and a
-  refused connection stays retryable. A call ended by a later file names
+  type (400, 413, 415) fails alone, as does a success whose response is not a
+  non-empty array whose first entry has an `id`; both keep the `pendingKey`.
+  The upload POST is made by the project's own code, not the SDK's `put`: the
+  same multipart body, URL and bearer header, through the process's `fetch`
+  (so a configured proxy applies) without replacing any global. It does not
+  follow redirects (any 3xx ends the call), keeps the HTTP status (a 401/403
+  ends the call as `auth` without waiting for the response body), and is
+  aborted, response read included, at the deadline. Downloads and blob
+  removal still use the SDK client. A call ended by a later file names
   every earlier file's `pendingKey` and every stored file that could not be
-  removed, and is `retryable: false` when any of them may have left a blob. A blob whose
+  removed, is `retryable: false` when any of them may have left a blob, and
+  then tells the caller to reconcile those keys and files before resending
+  anything. A blob whose
   record was refused is removed again (a failed removal is reported as
   `cleanupError`); after a dropped connection it is kept, since the record may
   exist. Uploads time out after 120 s. Blobs are stored
   under a fresh UUID, not the file name: the upload endpoint keeps the key it
   is sent, so two uploads of the same name would otherwise overwrite each other. Logic in
   `src/utils/attachment-upload.ts`, covered by `tests/attachment-upload.test.ts`,
-  `tests/attachment-tools.test.ts` and the `tests/attachment-review*.test.ts`
-  files.
+  `tests/attachment-upload-http.test.ts` (the upload request against a local
+  server), `tests/attachment-tools.test.ts` and the
+  `tests/attachment-review*.test.ts` files.
 
 ### Rejects — which files may be uploaded
 - Every path is checked and read before anything is sent; one refusal fails the
@@ -66,19 +75,27 @@ which are released together under the same number.
   starting with them, except `*.pub`; `*.tfstate` and `*.tfstate.*`,
   `*.tfvars` and `*.tfvars.json`; `*.env` and `env.*` (not `env.example`,
   `env.d.ts` or other code and example files); `kubeconfig`;
-  `*service-account*.json`; `*.pem`; backups of these (`.bak`, `.orig`,
-  `.old`, `~`, so `service-account.json.bak` and `key.pem.bak` too); and a
+  `*service-account*.json`; `*.pem`; backups and copies of these (a `.bak`,
+  `.backup`, `.bk`, `.orig`, `.old`, `.copy`, `.save`, `.prev` or `~` suffix,
+  or a trailing ` copy`, ` copy 2` or ` (1)` marker, so
+  `service-account.json.backup` and `key.pem copy` too); and a
   path segment below the root with the whole word `secret(s)` or
-  `credential(s)`, where anything but a letter, or a lower-case letter before
-  an upper-case one, breaks a word (`secrets/db.yaml`, `client_secret.json`,
-  `clientSecret.json`, but not `secretary-notes.md`, `nonsecret-notes.md` or
+  `credential(s)`, where anything but a letter, or a lower-case letter next to
+  an upper-case one on either side, breaks a word (`secrets/db.yaml`,
+  `client_secret.json`, `clientSecret.json`, `clientSecretBackup.json`, but not
+  `secretary-notes.md`, `nonsecret-notes.md`, `secretaryNotes.md` or
   `credentialing-process.docx`). `*.key` and its backups are refused unless
   the file is a zip whose central directory names a Keynote entry
-  (`Index/Document.iwa`, `index.apxl` or `Index.zip`), so an Apple Keynote
-  deck passes while a file that merely starts with a zip signature does not;
-  `*.pem` gets no such exception. Whatever its name, a file whose first 4096
-  bytes start, after whitespace, with a `-----BEGIN … PRIVATE KEY-----` header
-  is refused; a key further in, or escaped inside JSON, is not detected. The
+  (`Index/Document.iwa`, `index.apxl` or `Index.zip`) that is a file (no
+  directory attribute) with its local file header at the recorded offset,
+  naming the same entry, so an Apple Keynote deck passes while a file that
+  merely starts with a zip signature, or an archive whose directory only
+  claims such an entry, does not; `*.pem` gets no such exception. Whatever its
+  name, a file whose first 4096 bytes start, after whitespace, with a
+  `-----BEGIN … PRIVATE KEY-----` header is refused, and so is a JSON document
+  (opening with `{` or `[`) with a `"private_key"` or `"client_secret"` field
+  in its first MiB, such as a Google service-account key or OAuth client
+  export; a key further in, or in another format, is not detected. The
   refusal says to rename or zip a file that is not a secret.
 - The file is opened by its resolved path without following a final symlink,
   then resolved again and compared by device and inode, so a file or a
