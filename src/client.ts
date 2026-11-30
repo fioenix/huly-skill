@@ -30,7 +30,8 @@ import { getApiKey, getHost, getWorkspaceId } from './utils/auth.js';
 import { issueUrl, storageUrls } from './utils/links.js';
 import { hulyError } from './utils/errors.js';
 import { ATTACHMENT_QUERY, isSafeBlobId, memoizeSuccess, withTimeout } from './utils/task-detail.js';
-import { recordAttachment, removeStoredBlob, toCallError, uploadFile } from './utils/attachment-upload.js';
+import { recordAttachment, removeStoredBlob, storageUnreachable, uploadFile, uploadStorage } from './utils/attachment-upload.js';
+import type { BlobStorage } from './utils/attachment-upload.js';
 import {
     tracker, contact, document as hulyDocument, tags, hr,
     activity, chunter, task, attachment,
@@ -1042,8 +1043,8 @@ export class HulyClient {
     async downloadBlob(blobId: string): Promise<AsyncIterable<Uint8Array>> {
         // The id is spliced into the files URL next to the workspace token.
         if (!isSafeBlobId(blobId)) throw hulyError('invalid_input', 'Invalid attachment file reference');
-        const storage = await this.storage();
-        return await storage.get(encodeURIComponent(blobId));
+        const { files } = await this.storage();
+        return await files.get(encodeURIComponent(blobId));
     }
 
     /**
@@ -1067,18 +1068,21 @@ export class HulyClient {
     }
 
     /** The storage client, with a failure to reach it marked like any other dropped connection. */
-    private async openStorage(): Promise<any> {
+    private async openStorage(): Promise<BlobStorage> {
         try {
-            return await this.storage();
+            return (await this.storage()).uploads;
         } catch (e) {
-            throw toCallError(e);
+            throw storageUnreachable(e);
         }
     }
 
-    private readonly storage = memoizeSuccess<any>(async () => {
+    // Downloads and removal use the SDK client; uploads go through our own
+    // request to the same URL with the same token (see uploadStorage).
+    private readonly storage = memoizeSuccess<{ files: any; uploads: BlobStorage }>(async () => {
         const { config, ws } = await this.workspace();
         const { filesUrl, uploadUrl } = storageUrls(getHost(), config, ws.workspaceId);
-        return createStorageClient(filesUrl, uploadUrl, ws.token, ws.workspaceId);
+        const files = createStorageClient(filesUrl, uploadUrl, ws.token, ws.workspaceId);
+        return { files, uploads: uploadStorage(files, { uploadUrl, token: ws.token }) };
     });
 
     // -----------------------------------------------------------------------
