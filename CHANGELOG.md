@@ -47,12 +47,14 @@ which are released together under the same number.
   brackets an IPv6 address (`[::1]:3000`); a bind failure (`EADDRINUSE`, an
   unresolvable host) exits through the `[huly-mcp] fatal:` line.
 
-### Changed — a blank or whitespace-padded `HULY_MCP_AUTH_TOKEN` now stops the HTTP server at startup
-- A `HULY_MCP_AUTH_TOKEN` that is blank or has leading/trailing whitespace (a
-  secret read from a file with a trailing newline, say) now stops the server at
-  startup. Such a secret could never match (the HTTP parser trims the header),
-  and trimming it would have opened the endpoint instead. Set the secret
-  exactly, or unset it.
+### Changed — an empty, blank or whitespace-padded `HULY_MCP_AUTH_TOKEN` now stops the HTTP server at startup
+- A `HULY_MCP_AUTH_TOKEN` that is set but empty (`HULY_MCP_AUTH_TOKEN=`), blank
+  once trimmed, or has leading/trailing whitespace (a secret read from a file
+  with a trailing newline, say) now stops the server at startup. An empty value
+  used to start an unauthenticated server; a padded one could never match (the
+  HTTP parser trims the header), and trimming it would have opened the endpoint
+  instead. Set the secret exactly, or unset it; unset still serves an open
+  endpoint on `127.0.0.1` only.
 
 ### Changed — certificates are verified behind `HTTPS_PROXY`, which can reject a previously working proxy setup
 - With `HTTPS_PROXY` set, the CLI and MCP server used to set
