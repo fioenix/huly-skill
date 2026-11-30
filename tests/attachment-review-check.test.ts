@@ -26,8 +26,12 @@ afterEach(() => {
     process.chdir(startCwd);
 });
 
+// Fixtures live under the temp directory the run started with, so a test that
+// sets TMPDIR changes only the policy under test, never where files go.
+const FIXTURES = realpathSync(tmpdir());
+
 function filesIn(names: string[]): string[] {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'huly-check-')));
+    const dir = realpathSync(mkdtempSync(join(FIXTURES, 'huly-check-')));
     created.push(dir);
     process.env.HULY_UPLOAD_ROOT = dir;
     return names.map((name) => {
@@ -35,6 +39,14 @@ function filesIn(names: string[]): string[] {
         writeFileSync(path, name);
         return path;
     });
+}
+
+/** An explicit temp directory for a test to set as TMPDIR, outside any system temp. */
+function customTemp(): string {
+    const [seed] = filesIn(['seed.txt']);
+    const temp = join(dirname(seed), 'tmp');
+    mkdirSync(temp);
+    return temp;
 }
 
 function source(opts: { uploadErrors?: Record<string, Error> } = {}) {
@@ -190,8 +202,12 @@ test('without HULY_UPLOAD_ROOT a working directory that contains home is refused
 });
 
 test('without HULY_UPLOAD_ROOT the temp directory itself is refused as a working directory', async () => {
-    process.chdir(realpathSync(tmpdir()));
-    await assert.rejects(prepareUploads(['x.txt']), (e: any) => /HULY_UPLOAD_ROOT/.test(e.message));
+    const temp = customTemp();
+    delete process.env.HULY_UPLOAD_ROOT;
+    process.chdir(temp);
+    await withTmpdir(temp, async () => {
+        await assert.rejects(prepareUploads(['x.txt']), (e: any) => /HULY_UPLOAD_ROOT/.test(e.message));
+    });
 });
 
 // --- Security review 1: a configured HULY_UPLOAD_ROOT that broad is refused too
@@ -219,7 +235,8 @@ test('HULY_UPLOAD_ROOT set to the parent of home is refused as too broad', async
 });
 
 test('HULY_UPLOAD_ROOT set to the temp directory is refused as too broad', async () => {
-    await refusedAsRoot(tmpdir());
+    const temp = customTemp();
+    await withTmpdir(temp, () => refusedAsRoot(temp));
 });
 
 // --- Security review 4: /tmp, /private/tmp and the parent of tmpdir() --------
@@ -237,8 +254,12 @@ test('HULY_UPLOAD_ROOT=/private/tmp is refused as too broad', { skip: !existsSyn
     await refusedAsRoot('/private/tmp');
 });
 
-test('HULY_UPLOAD_ROOT set to the parent of the temp directory is refused as too broad', async () => {
-    await refusedAsRoot(dirname(realpathSync(tmpdir())));
+// A system-managed temp directory: /var/tmp, whose parent (/var, or /private/var
+// on macOS) is not the filesystem root, which is refused on its own.
+test('HULY_UPLOAD_ROOT set to the parent of a system temp directory is refused as too broad', { skip: !existsSync('/var/tmp') }, async () => {
+    const parent = dirname(realpathSync('/var/tmp'));
+    assert.notEqual(parent, '/');
+    await withTmpdir('/var/tmp', () => refusedAsRoot(parent));
 });
 
 // --- Review round 2, N4: a hidden root, other shared temps, temp's ancestors --
@@ -336,10 +357,12 @@ test('a project under /tmp that holds a custom TMPDIR is accepted as a root', { 
     assert.deepEqual(files.map((f) => f.name), ['report.txt']);
 });
 
-test('with TMPDIR=/tmp, /tmp and its ancestors stay refused', { skip: !existsSync('/tmp') }, async () => {
+// On macOS /tmp is /private/tmp, whose parent /private is not the filesystem
+// root; on Linux the only ancestor is /, which is refused on its own.
+test('with TMPDIR=/tmp, /tmp and its non-root ancestor stay refused', { skip: !existsSync('/tmp') || dirname(realpathSync('/tmp')) === '/' }, async () => {
     await withTmpdir('/tmp', async () => {
         await refusedAsRoot('/tmp');
-        await refusedAsRoot('/');
+        await refusedAsRoot(dirname(realpathSync('/tmp')));
     });
 });
 

@@ -6,6 +6,8 @@ import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { prepareUploads } from '../src/utils/attachment-upload.js';
+
 // Review-1 fixes that need the built bundles (mcp/tools.ts loads only there).
 const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'bin');
@@ -95,10 +97,19 @@ test('TC-8.2 over stdio huly_add_attachment refuses a path outside the root as i
     assert.equal(payload.code, 'invalid_input');
 });
 
-test('TC-8.3 over HTTP calling huly_add_attachment says the tool does not exist', async () => {
+test('TC-8.3 (and TC-5.5) over HTTP calling huly_add_attachment says the tool does not exist', async () => {
     const root = tempDir();
-    const path = join(root, 'secret.txt');
+    // A file the upload rules admit under this root, so only a missing tool can refuse it.
+    const path = join(root, 'report.txt');
     writeFileSync(path, 'top secret');
+    const savedRoot = process.env.HULY_UPLOAD_ROOT;
+    process.env.HULY_UPLOAD_ROOT = root;
+    try {
+        assert.deepEqual((await prepareUploads([path])).map((f) => f.name), ['report.txt']);
+    } finally {
+        if (savedRoot === undefined) delete process.env.HULY_UPLOAD_ROOT;
+        else process.env.HULY_UPLOAD_ROOT = savedRoot;
+    }
     const port = await freePort();
     const child = spawn(process.execPath, [join(BIN, 'mcp.cjs')], {
         env: isolatedEnv({ HULY_MCP_TRANSPORT: 'http', PORT: String(port), HULY_UPLOAD_ROOT: root }),

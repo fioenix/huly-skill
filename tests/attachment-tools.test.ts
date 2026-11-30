@@ -137,22 +137,8 @@ test('TC-5.3 over HTTP the server does not offer huly_add_attachment', async () 
     assert.ok(!text.includes('huly_add_attachment'), 'huly_add_attachment is listed over HTTP');
 });
 
-test('TC-5.5 over HTTP calling huly_add_attachment fails without reading any file', async () => {
-    const dir = tempDir();
-    // An ordinary name: one the name rule refuses would fail even if the tool were offered.
-    const path = join(dir, 'report.txt');
-    writeFileSync(path, 'top secret');
-    const server = await startHttp();
-    const text = await server.post({
-        jsonrpc: '2.0',
-        id: 3,
-        method: 'tools/call',
-        params: { name: 'huly_add_attachment', arguments: { taskId: 'DELTA-1', paths: [path] } },
-    });
-    assert.match(text, /not found|error/i);
-    assert.ok(!text.includes('"status": "ok"'), text.slice(0, 300));
-    assert.ok(!text.includes('top secret'));
-});
+// TC-5.5 (calling huly_add_attachment over HTTP) is TC-8.3 in
+// attachment-review-tools.test.ts, which uses a file the upload root admits.
 
 test('TC-6.1 the CLI rejects a path outside the root as invalid_input, exit 4, without connecting', () => {
     const root = tempDir();
