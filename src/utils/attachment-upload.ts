@@ -850,13 +850,21 @@ function callFailure(
     const mayHaveStored = pendingKey !== null && code === 'connection';
     if (mayHaveStored) parts.push(`if it was stored before the failure, it is under ${pendingKey}`);
     const attached = done.filter((d) => d.attachmentId);
-    if (attached.length > 0) {
-        parts.push(`already attached: ${attached.map((d) => `${d.name} (${d.attachmentId})`).join(', ')}; send only the other files again`);
-    }
     // Repeating the same call would attach those files twice, or store this one
-    // or an earlier one twice: a timed-out upload keeps running and may still
-    // land under the key, and a blob that could not be removed is still there.
+    // or an earlier one twice: a cut-off upload may still have been stored
+    // under its key, and a blob that could not be removed is still there.
     const leftBehind = keptBlob || mayHaveStored || entry.cleanupError || leftEarlier.length > 0 || pendingEarlier.length > 0;
+    const attachedList = attached.map((d) => `${d.name} (${d.attachmentId})`).join(', ');
+    if (leftBehind) {
+        // A file whose outcome is uncertain must not be sent again blindly.
+        if (attached.length > 0) parts.push(`already attached: ${attachedList}`);
+        parts.push(
+            'reconcile the pending keys and stored files named here (check whether each was stored, and attach or remove it) before resending anything'
+            + (attached.length > 0 ? ', then resend only files neither attached nor stored' : ''),
+        );
+    } else if (attached.length > 0) {
+        parts.push(`already attached: ${attachedList}; send only the other files again`);
+    }
     const retryable = attached.length > 0 || leftBehind ? { retryable: false } : {};
     return Object.assign(hulyError(code, parts.join('; ')), { cause: e }, retryable);
 }

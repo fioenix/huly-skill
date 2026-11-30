@@ -312,12 +312,15 @@ stored blob could not be removed, and `pendingKey` when the upload of a failed
 file had started, naming the key its blob is under if it was stored; the CLI exits 1 when any failed. A refused credential or dropped
 connection fails the whole call instead (`auth` / `connection`), naming the
 files already attached, every earlier `pendingKey` and every stored file that
-could not be removed; once some went up, any of those may have left a blob, a
-blob was kept because its record may already exist, or an upload was cut off
-while its file may still be stored under the key the message names, it is
-`retryable: false`, so resend
-only the others; an upload that never started (storage unreachable, connection
-refused) names no key and stays retryable. Read it back with `huly task DELTA-42 --json`.
+could not be removed. Once some went up, it is `retryable: false`. When it also
+names a pending key or a stored file (an earlier file may have left a blob, a
+blob was kept because its record may already exist, or an upload was cut off,
+redirected or timed out while its file may still be stored under the key the
+message names), reconcile those first, as the message says, before resending
+anything; otherwise resend only the files not attached. An upload that never
+started (storage unreachable, connection refused or its host not resolved on
+every address) names no key and stays retryable unless an earlier file left a
+blob. Read it back with `huly task DELTA-42 --json`.
 
 **"Tag an issue with a label"**
 ```bash

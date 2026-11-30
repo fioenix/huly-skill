@@ -653,6 +653,60 @@ for (const [name, content] of [
     });
 }
 
+// --- Review round 4, C5: reconcile what was left before resending ---------
+
+test('a call ended after an attach and a pending key says to reconcile before resending', async () => {
+    const puts: Record<string, () => Promise<any>> = {
+        'a.txt': async () => ({ _id: '0b0f6d1e-1111-4222-8333-944455556666' }),
+        'b.txt': async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+        'c.txt': async () => { throw withCode('ECONNRESET'); },
+    };
+    const src = source();
+    const storing = Object.assign(src, {
+        uploadBlob: (file: { key: string; name: string; data: Buffer; type: string }) => {
+            src.keys.push(file.key);
+            return storeBlob({ put: puts[file.name], remove: async () => {} }, file.key, file.data, file.type, 1000);
+        },
+    });
+    await assert.rejects(attachPrepared(storing, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt', 'c.txt']))), (e: any) => {
+        const payload = errorPayload(e);
+        assert.equal(payload.retryable, false);
+        assert.ok(payload.error.includes(src.keys[1]), payload.error);
+        assert.match(payload.error, /already attached: a\.txt/);
+        assert.match(payload.error, /reconcile .* before resending anything/);
+        assert.doesNotMatch(payload.error, /send only the other files again/);
+        return true;
+    });
+});
+
+test('a call ended after an attach alone still says to send only the other files', async () => {
+    const src = source({ uploadErrors: { 'b.txt': storageUnreachable(new Error('ECONNREFUSED')) as Error } });
+    await assert.rejects(attachPrepared(src, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt']))), (e: any) => {
+        const payload = errorPayload(e);
+        assert.match(payload.error, /already attached: a\.txt .*send only the other files again/);
+        assert.doesNotMatch(payload.error, /reconcile/);
+        return true;
+    });
+});
+
+test('a call ended with only an earlier pending key says to reconcile it before resending', async () => {
+    const puts: Record<string, () => Promise<never>> = {
+        'a.txt': async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+        'b.txt': async () => { throw withCode('ECONNREFUSED'); },
+    };
+    const src = source();
+    const storing = Object.assign(src, {
+        uploadBlob: (file: { key: string; name: string; data: Buffer; type: string }) => {
+            src.keys.push(file.key);
+            return storeBlob({ put: puts[file.name], remove: async () => {} }, file.key, file.data, file.type, 1000);
+        },
+    });
+    await assert.rejects(attachPrepared(storing, 'DELTA-42', await prepareUploads(filesIn(['a.txt', 'b.txt']))), (e: any) => {
+        assert.match(errorPayload(e).error, /reconcile .* before resending anything/);
+        return true;
+    });
+});
+
 // --- Review round 4, S2: the Keynote entry must be a real file record -----
 
 /** A one-entry Keynote zip with its central record patched by `patch` (offsets from that record). */
