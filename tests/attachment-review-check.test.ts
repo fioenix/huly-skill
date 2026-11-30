@@ -306,6 +306,38 @@ test('a project directory that holds a custom TMPDIR is accepted as a root', asy
     }
 });
 
+async function withTmpdir<T>(dir: string, run: () => Promise<T>): Promise<T> {
+    const savedTmp = process.env.TMPDIR;
+    process.env.TMPDIR = dir;
+    try {
+        return await run();
+    } finally {
+        if (savedTmp === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = savedTmp;
+    }
+}
+
+// The Linux CI case: tmpdir() is /tmp, so test projects live under the shared
+// /tmp, and a TMPDIR set inside one must not make the project count as a
+// system temp ancestor.
+test('a project under /tmp that holds a custom TMPDIR is accepted as a root', { skip: !existsSync('/tmp') }, async () => {
+    const project = realpathSync(mkdtempSync('/tmp/huly-check-'));
+    created.push(project);
+    const path = join(project, 'report.txt');
+    writeFileSync(path, 'report');
+    mkdirSync(join(project, 'tmp'));
+    process.env.HULY_UPLOAD_ROOT = project;
+    const files = await withTmpdir(join(project, 'tmp'), () => prepareUploads([path]));
+    assert.deepEqual(files.map((f) => f.name), ['report.txt']);
+});
+
+test('with TMPDIR=/tmp, /tmp and its ancestors stay refused', { skip: !existsSync('/tmp') }, async () => {
+    await withTmpdir('/tmp', async () => {
+        await refusedAsRoot('/tmp');
+        await refusedAsRoot('/');
+    });
+});
+
 // --- Security review 2: files named like keys or credentials are refused ----
 
 async function refusedAsSecret(name: string) {

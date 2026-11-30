@@ -336,7 +336,7 @@ function refuseRoot(root: string, what: string, fix: string, broad: boolean, ref
  * macOS) and `/dev/shm`, and, when `tmpdir()` is one the system manages (the
  * macOS per-user `…/T`, or one of those shared ones), every directory above it:
  * on macOS its parent also holds the cache directory. A TMPDIR set inside a
- * project leaves the project usable.
+ * project leaves the project usable, even when the project is under `/tmp`.
  */
 const MACOS_USER_TEMP = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/;
 const SHARED_TEMPS = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/dev/shm'];
@@ -348,7 +348,7 @@ async function tooBroad(dir: string): Promise<boolean> {
     for (const shared of SHARED_TEMPS) {
         temps.push(await realpath(shared).catch(() => shared));
     }
-    const systemTemp = MACOS_USER_TEMP.test(temp) || temps.slice(1).some((shared) => isAncestorOrSelf(shared, temp));
+    const systemTemp = MACOS_USER_TEMP.test(temp) || temps.slice(1).includes(temp);
     return isAncestorOrSelf(dir, home) || temps.includes(dir) || dir === parse(dir).root || (systemTemp && isAncestorOrSelf(dir, temp));
 }
 
