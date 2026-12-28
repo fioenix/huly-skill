@@ -14,7 +14,7 @@ let mod: any;
 before(async () => {
     const out = await build({
         stdin: {
-            contents: "export { updateIssue } from './src/services/issues.ts'; export { updateTaskCommand } from './src/commands/update.ts'; export { registerHulyTools } from './src/mcp/tools.ts';",
+            contents: "export { updateIssue } from './src/services/issues.ts'; export { updateTaskCommand } from './src/commands/update.ts'; export { registerHulyTools } from './src/mcp/tools.ts'; export { HulyClient } from './src/client.ts';",
             resolveDir: ROOT,
             loader: 'ts',
         },
@@ -60,13 +60,31 @@ test('updateIssue leaves the title alone when none is given', async () => {
     assert.equal('title' in calls[0][1], false);
 });
 
-test('huly update exposes --title', () => {
-    assert.ok(mod.updateTaskCommand().options.some((o: any) => o.long === '--title'));
+/** Runs the real entry point with the network methods of HulyClient stubbed out. */
+async function recordUpdates(t: any, run: () => Promise<unknown>) {
+    const { client, calls } = fakeClient();
+    const proto = mod.HulyClient.prototype;
+    t.mock.method(proto, 'connect', async () => {});
+    t.mock.method(proto, 'disconnect', async () => {});
+    t.mock.method(proto, 'getTask', client.getTask);
+    t.mock.method(proto, 'updateTask', client.updateTask);
+    await run();
+    return calls;
+}
+
+test('huly update task --title sends the new title', async (t) => {
+    const calls = await recordUpdates(t, () =>
+        mod.updateTaskCommand().parseAsync(['task', 'DELTA-1', '--title', 'New title'], { from: 'user' }));
+    assert.deepEqual(calls, [['DELTA-1', { title: 'New title' }]]);
 });
 
-test('huly_update_task accepts title', () => {
+test('huly_update_task sends the new title', async (t) => {
     const tools = new Map<string, any>();
-    mod.registerHulyTools({ registerTool: (name: string, def: any) => tools.set(name, def) });
-    const schema = tools.get('huly_update_task').inputSchema;
-    assert.equal(schema.safeParse({ taskId: 'D-1', title: 'New' }).success, true);
+    mod.registerHulyTools({
+        registerTool: (name: string, def: any, handler: any) => tools.set(name, { ...def, handler }),
+    });
+    const { inputSchema, handler } = tools.get('huly_update_task');
+    const args = inputSchema.parse({ taskId: 'DELTA-1', title: 'New title' });
+    const calls = await recordUpdates(t, () => handler(args));
+    assert.deepEqual(calls, [['DELTA-1', { title: 'New title' }]]);
 });
