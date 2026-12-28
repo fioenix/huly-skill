@@ -74,7 +74,7 @@ async function recordUpdates(t: any, run: () => Promise<unknown>) {
 
 test('huly update task --title sends the new title', async (t) => {
     const calls = await recordUpdates(t, () =>
-        mod.updateTaskCommand().parseAsync(['task', 'DELTA-1', '--title', 'New title'], { from: 'user' }));
+        mod.updateTaskCommand().exitOverride().parseAsync(['task', 'DELTA-1', '--title', 'New title'], { from: 'user' }));
     assert.deepEqual(calls, [['DELTA-1', { title: 'New title' }]]);
 });
 
@@ -85,6 +85,8 @@ test('huly_update_task sends the new title', async (t) => {
     });
     const { inputSchema, handler } = tools.get('huly_update_task');
     const args = inputSchema.parse({ taskId: 'DELTA-1', title: 'New title' });
-    const calls = await recordUpdates(t, () => handler(args));
+    let result: any;
+    const calls = await recordUpdates(t, async () => { result = await handler(args); });
+    assert.equal(result.isError, false);
     assert.deepEqual(calls, [['DELTA-1', { title: 'New title' }]]);
 });
