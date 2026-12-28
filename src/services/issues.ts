@@ -27,6 +27,7 @@ export interface CreateIssueInput {
 }
 
 export interface UpdateIssueInput {
+    title?: string;
     status?: string;         // name or _id
     priority?: string;
     due?: string;
@@ -111,6 +112,13 @@ export async function updateIssue(client: HulyClient, taskId: string, input: Upd
 
     const updates: UpdateTaskOptions = {};
     const changes: string[] = [];
+
+    if (input.title !== undefined) {
+        const title = input.title.trim();
+        if (!title) throw new Error('Invalid title: it cannot be empty');
+        updates.title = title;
+        changes.push(`Title → '${title}'`);
+    }
 
     if (input.status) {
         const resolved = await resolveStatus(client, input.status, task.space);

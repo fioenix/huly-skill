@@ -175,6 +175,7 @@ huly create task "Title" --project DELTA          # create (required: --project)
   --set-field "customKey=value"                   # custom fields
 
 huly update task DELTA-123
+  --title "New title"                             # rename
   --status "Done" --priority URGENT
   --due 2026-04-01 --assignee me
   --add-comment "Progress update"

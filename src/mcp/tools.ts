@@ -281,6 +281,7 @@ export function registerHulyTools(server: McpServer, { allowDownloads = false }:
             // would report success while changing nothing.
             inputSchema: z.object({
                 taskId: z.string().describe('Task identifier, e.g. DELTA-123'),
+                title: z.string().optional().describe('New title'),
                 status: z.string().optional().describe('New status name or _id'),
                 priority: z.string().optional().describe('0-4, or LOW/MEDIUM/HIGH/URGENT'),
                 due: z.string().optional().describe('YYYY-MM-DD, "today", or "tomorrow"'),
