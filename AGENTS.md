@@ -204,6 +204,7 @@ owner rather than the person typing — pass an explicit name or `_id` then.
 person.
 
 #### Update Task Options
+- `--title <text>` — rename the task
 - `--status <name>` — new status
 - `--priority <level>` — new priority
 - `--due <date>` — new due date

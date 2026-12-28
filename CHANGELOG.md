@@ -3,6 +3,12 @@
 Versions cover both `huly-skill` (CLI) and `@fioenix/huly-mcp` (MCP server),
 which are released together under the same number.
 
+## Unreleased
+
+### Added — rename a task
+- `huly update task <id> --title "…"` and `title` on `huly_update_task`. A blank
+  title is refused before anything is written.
+
 ## 1.11.0
 
 ### Changed — HTTP requests whose `x-huly-url` is not an allowed host, or names another host without `x-huly-workspace`, are now refused

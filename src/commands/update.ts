@@ -9,6 +9,7 @@ export function updateTaskCommand() {
     return new Command('update')
         .arguments('task <taskId>')
         .description('Update a task by ID')
+        .option('--title <title>', 'Rename the task')
         .option('--status <statusName>', 'Set new status (e.g., Todo, In Progress, Done)')
         .option('--priority <priority>', 'Set priority (0-4 or LOW, MEDIUM, HIGH, URGENT)')
         .option('--due <dueDate>', 'Set due date (YYYY-MM-DD, "today", "tomorrow")')
@@ -23,6 +24,7 @@ export function updateTaskCommand() {
             try {
                 await withClient(async (client) => {
                     const changes = await updateIssue(client, taskId, {
+                        title: options.title,
                         status: options.status,
                         priority: options.priority,
                         due: options.due,
